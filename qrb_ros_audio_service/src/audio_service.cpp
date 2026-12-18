@@ -31,7 +31,7 @@ AudioServer::AudioServer(const rclcpp::NodeOptions & options)
   callback_group_ = this->create_callback_group(rclcpp::CallbackGroupType::Reentrant);
 
   server_ = this->create_service<AudioService>(AUDIO_SERVER_NAME,
-      std::bind(&AudioServer::service_callback, this, _1, _2, _3), rmw_qos_profile_services_default,
+      std::bind(&AudioServer::service_callback, this, _1, _2, _3), rclcpp::ServicesQoS(),
       callback_group_);
 
   AudioManager::get_instance();
