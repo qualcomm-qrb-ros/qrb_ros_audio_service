@@ -11,6 +11,11 @@
 
   <depend>rclcpp</depend>
   <depend>rclcpp_components</depend>
+  <depend>rclcpp_lifecycle</depend>
+  <depend>lifecycle_msgs</depend>
+  <depend>diagnostic_updater</depend>
+  <depend>diagnostic_msgs</depend>
+  <depend>std_msgs</depend>
   <depend>qrb_ros_audio_service_msgs</depend>
   <depend>qrb_audio_manager</depend>
   <depend>qrb_audio_common_lib</depend>

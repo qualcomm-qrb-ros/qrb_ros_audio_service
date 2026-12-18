@@ -40,9 +40,21 @@ public:
       std::string source,
       bool pub_pcm,
       std::string pub_name) = 0;
+  virtual uint32_t create_record_stream(uint32_t sample_rate,
+      uint8_t channels,
+      uint8_t sample_format,
+      std::string coding_format,
+      std::string source,
+      bool pub_pcm,
+      std::string pub_name,
+      std::string device,
+      uint32_t fragment_ms,
+      float gain,
+      StreamListener listener) = 0;
   virtual bool start_stream(uint32_t stream_handle) = 0;
   virtual bool stop_stream(uint32_t stream_handle) = 0;
   virtual bool release_stream(uint32_t stream_handle) = 0;
+  virtual bool release_streams(const std::vector<uint32_t> & stream_handles) = 0;
   virtual bool mute_stream(uint32_t stream_handle, bool mute) = 0;
   virtual bool write_stream(uint32_t stream_handle, const void * data, size_t size) = 0;
   virtual const std::map<std::string, std::string> & get_buildin_sounds() = 0;
@@ -70,9 +82,6 @@ extern std::map<std::string, AudioManagerCommand> audio_manager_cmd_name;
 
 extern std::map<std::string, AudioManagerPlayMode> audio_manager_play_mode;
 
-using stream_data_cb_t =
-    std::function<void(uint32_t, std::shared_ptr<std::vector<uint8_t>>, uint64_t)>;
-
 class AudioManager : public IAudioManager
 {
 public:
@@ -93,13 +102,29 @@ public:
       std::string source,
       bool pub_pcm,
       std::string pub_name) override;
+  uint32_t create_record_stream(uint32_t sample_rate,
+      uint8_t channels,
+      uint8_t sample_format,
+      std::string coding_format,
+      std::string source,
+      bool pub_pcm,
+      std::string pub_name,
+      std::string device,
+      uint32_t fragment_ms,
+      float gain,
+      StreamListener listener) override;
   bool start_stream(uint32_t stream_handle) override;
   bool stop_stream(uint32_t stream_handle) override;
   bool release_stream(uint32_t stream_handle) override;
+  bool release_streams(const std::vector<uint32_t> & stream_handles) override;
   bool mute_stream(uint32_t stream_handle, bool mute) override;
   bool write_stream(uint32_t stream_handle, const void * data, size_t size) override;
   const std::map<std::string, std::string> & get_buildin_sounds() override;
   static void set_stream_data_callback(stream_data_cb_t cb);
+  // wait until the audio backend is ready, return 0 on success
+  int prepare_backend(uint32_t timeout_ms);
+  // empty name means the default device and returns true, call prepare_backend() first
+  bool device_exists(StreamType type, const std::string & name);
   static void on_task_completed(int domain,
       uint32_t stream_handle,
       uint32_t audio_domain_handle,

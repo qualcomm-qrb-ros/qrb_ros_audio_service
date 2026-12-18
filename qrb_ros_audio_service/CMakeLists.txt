@@ -16,10 +16,13 @@ ament_auto_find_build_dependencies()
 # add targets
 ament_auto_add_library(${PROJECT_NAME} SHARED
   src/audio_service.cpp
+  src/audio_node_base.cpp
+  src/audio_capture_node.cpp
 )
 
 rclcpp_components_register_nodes(${PROJECT_NAME}
   "qrb_ros::audio_service::AudioServer"
+  "qrb_ros::audio_service::AudioCaptureNode"
 )
 
 target_link_libraries(${PROJECT_NAME} qrb_audio_manager)

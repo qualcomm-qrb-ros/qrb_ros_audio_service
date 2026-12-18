@@ -57,6 +57,13 @@ static const std::multimap<pa_sample_format_t, int> capture_format_map{
     {PA_SAMPLE_FLOAT32NE, SF_FORMAT_FLOAT},
 };
 
+// userdata of the sink and source info callbacks
+struct DeviceInfoResult
+{
+  bool done = false;
+  bool found = false;
+};
+
 void PulseCommonStream::pulse_stream_update_timing_callback(pa_stream * stream,
     int success,
     void * userdata)
@@ -176,6 +183,8 @@ void PulseCommonStream::pulse_stream_state_callback(pa_stream * stream, void * u
         current_stream->event_cb(StreamEvent::StreamStoped, dummy_data, (void *)stream_handle);
       break;
     case PA_STREAM_READY:
+      current_stream->event_cb(
+          StreamEvent::StreamStart, dummy_data, (void *)(intptr_t)stream_handle);
       break;
     case PA_STREAM_FAILED:
       current_stream->event_cb(StreamEvent::StreamAbort, dummy_data, (void *)stream_handle);
@@ -192,12 +201,58 @@ void PulseCommonStream::stream_underflow_callback(pa_stream * stream, void * use
 {
   assert(stream);
   LOGD("Stream underrun.");
+
+  PulseCommonStream * current_stream = static_cast<PulseCommonStream *>(userdata);
+  uint32_t stream_handle = IAudioStream::get_handle(current_stream);
+  StreamEventData dummy_data{};
+
+  current_stream->event_cb(
+      StreamEvent::StreamUnderflow, dummy_data, (void *)(intptr_t)stream_handle);
 }
 
 void PulseCommonStream::stream_overflow_callback(pa_stream * stream, void * userdata)
 {
   assert(stream);
   LOGD("Stream overrun.");
+
+  PulseCommonStream * current_stream = static_cast<PulseCommonStream *>(userdata);
+  uint32_t stream_handle = IAudioStream::get_handle(current_stream);
+  StreamEventData dummy_data{};
+
+  current_stream->event_cb(
+      StreamEvent::StreamOverflow, dummy_data, (void *)(intptr_t)stream_handle);
+}
+
+void PulseCommonStream::pulse_sink_info_callback(pa_context * context,
+    const pa_sink_info * info,
+    int eol,
+    void * userdata)
+{
+  (void)context;
+
+  DeviceInfoResult * result = static_cast<DeviceInfoResult *>(userdata);
+  if (info)
+    result->found = true;
+  if (eol != 0)
+    result->done = true;
+
+  pa_threaded_mainloop_signal(pulse_mainloop_, 0);
+}
+
+void PulseCommonStream::pulse_source_info_callback(pa_context * context,
+    const pa_source_info * info,
+    int eol,
+    void * userdata)
+{
+  (void)context;
+
+  DeviceInfoResult * result = static_cast<DeviceInfoResult *>(userdata);
+  if (info)
+    result->found = true;
+  if (eol != 0)
+    result->done = true;
+
+  pa_threaded_mainloop_signal(pulse_mainloop_, 0);
 }
 
 void PulseCommonStream::wait_timeout_callback(pa_mainloop_api * m,
@@ -372,6 +427,57 @@ int PulseCommonStream::prepare_pulse_env(uint32_t timeout_ms)
   return ret;
 }
 
+bool PulseCommonStream::audio_device_exists(StreamType type, const std::string & name)
+{
+  std::lock_guard<std::mutex> lock(pulse_env_mutex_);
+  DeviceInfoResult result;
+  pa_operation * op = nullptr;
+  int ret = 0;
+
+  if (name.empty())
+    return true;
+
+  if (type != StreamType::Playback && type != StreamType::Capture) {
+    LOGE("Wrong stream type");
+    return false;
+  }
+
+  if (pulse_mainloop_ == nullptr || pulse_context_ == nullptr) {
+    LOGE("pulseaudio context is not ready");
+    return false;
+  }
+
+  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
+  if (type == StreamType::Playback)
+    op = pa_context_get_sink_info_by_name(
+        PulseCommonStream::pulse_context_, name.c_str(), pulse_sink_info_callback, &result);
+  else
+    op = pa_context_get_source_info_by_name(
+        PulseCommonStream::pulse_context_, name.c_str(), pulse_source_info_callback, &result);
+
+  if (op == nullptr) {
+    LOGE("get device(%s) info failed: %s", name.c_str(),
+        pa_strerror(pa_context_errno(PulseCommonStream::pulse_context_)));
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+    return false;
+  }
+
+  ret = wait_mainloop_event(PULSE_WAIT_TIMEOUT_MS, [&result, op] {
+    return result.done || (pa_operation_get_state(op) != PA_OPERATION_RUNNING);
+  });
+  // the callback must not be called after result is released
+  if (pa_operation_get_state(op) == PA_OPERATION_RUNNING) {
+    LOGE("wait device(%s) info failed(%d)", name.c_str(), ret);
+    pa_operation_cancel(op);
+  }
+  pa_operation_unref(op);
+  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+
+  LOGD("device(%s) %s", name.c_str(), result.found ? "found" : "not found");
+
+  return result.found;
+}
+
 PulseCommonStream::PulseCommonStream(string filepath, std::shared_ptr<pa_sample_spec> sample_spec)
   : file_path(filepath), sample_spec(sample_spec)
 {
@@ -479,9 +585,18 @@ uint32_t PulseCommonStream::audio_stream_open(const AudioStreamInfo & stream_inf
     return stream_handle;
   }
 
+  if (stream_info.gain < 0 || PA_VOLUME_NORM * stream_info.gain > PA_VOLUME_MAX) {
+    LOGE("Wrong gain");
+    delete stream;
+    return stream_handle;
+  }
+
   stream->repeat_count = stream_info.repeat;
   stream->event_cb = event_callback;
   stream->pcm_mode = stream_info.pcm_mode;
+  stream->device = stream_info.device;
+  stream->fragment_ms = stream_info.fragment_ms;
+  stream->gain = stream_info.gain;
 
   if (stream_info.need_timestamp) {
     pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
@@ -512,9 +627,9 @@ void PulseCommonStream::init_pulse_stream()
   pa_stream_set_state_callback(
       stream_handle_, PulseCommonStream::pulse_stream_state_callback, this);
   pa_stream_set_underflow_callback(
-      stream_handle_, PulseCommonStream::stream_underflow_callback, nullptr);
+      stream_handle_, PulseCommonStream::stream_underflow_callback, this);
   pa_stream_set_overflow_callback(
-      stream_handle_, PulseCommonStream::stream_overflow_callback, nullptr);
+      stream_handle_, PulseCommonStream::stream_overflow_callback, this);
   pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
 }
 
@@ -902,6 +1017,8 @@ int CaptureStream::start_stream()
   pa_stream_flags_t flags = PA_STREAM_NOFLAGS;
   pa_cvolume volume;
   pa_stream * stream = get_stream_handle();
+  uint32_t fragment_duration_ms = (fragment_ms > 0) ? fragment_ms : CAPTURE_FRAGMENT_DURATION_MS;
+  float record_gain = (gain > 0) ? gain : RECORD_GAIN;
 
   LOGD("enter");
 
@@ -915,15 +1032,16 @@ int CaptureStream::start_stream()
 
   buffer_attr.maxlength = (uint32_t)-1;
   buffer_attr.fragsize =
-      pa_usec_to_bytes(CAPTURE_FRAGMENT_DURATION_MS * PA_USEC_PER_MSEC, sample_spec.get());
+      pa_usec_to_bytes(fragment_duration_ms * PA_USEC_PER_MSEC, sample_spec.get());
   buffer_attr.prebuf = (uint32_t)-1;
   buffer_attr.tlength = (uint32_t)-1;
   buffer_attr.minreq = (uint32_t)-1;
 
   pa_cvolume_set(&volume, sample_spec->channels,
-      PA_VOLUME_NORM * stream_volume / STREAM_VOL_MAX * RECORD_GAIN);
+      PA_VOLUME_NORM * stream_volume / STREAM_VOL_MAX * record_gain);
 
-  if (pa_stream_connect_record(stream, nullptr, &buffer_attr, flags)) {
+  if (pa_stream_connect_record(
+          stream, device.empty() ? nullptr : device.c_str(), &buffer_attr, flags)) {
     LOGE("pa_stream_connect_record() failed: %s",
         pa_strerror(pa_context_errno(PulseCommonStream::pulse_context_)));
     pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);

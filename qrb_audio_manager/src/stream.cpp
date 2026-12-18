@@ -45,6 +45,12 @@ Stream::Stream(uint32_t stream_handle,
   stream_configs_.coding_format = coding_format;
 }
 
+StreamState Stream::get_state()
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  return stream_configs_.state;
+}
+
 bool Stream::open()
 {
   std::lock_guard<std::mutex> lock(mutex_);

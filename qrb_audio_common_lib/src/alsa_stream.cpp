@@ -143,6 +143,35 @@ bool AlsaCommonStream::detect_alsa_available(std::string & playback_device,
   return playback_ok || capture_ok;
 }
 
+bool AlsaCommonStream::audio_device_exists(StreamType type, const std::string & name)
+{
+  snd_pcm_t * pcm = nullptr;
+  snd_pcm_stream_t direction;
+  int err = 0;
+
+  if (name.empty())
+    return true;
+
+  if (type == StreamType::Playback)
+    direction = SND_PCM_STREAM_PLAYBACK;
+  else if (type == StreamType::Capture)
+    direction = SND_PCM_STREAM_CAPTURE;
+  else {
+    LOGE("Wrong stream type");
+    return false;
+  }
+
+  err = snd_pcm_open(&pcm, name.c_str(), direction, SND_PCM_NONBLOCK);
+  if (err >= 0) {
+    snd_pcm_close(pcm);
+    return true;
+  }
+  LOGD("ALSA device '%s' is unavailable (%s)", name.c_str(), snd_strerror(err));
+
+  // the device exists but is opened by others
+  return err == -EBUSY;
+}
+
 snd_pcm_format_t AlsaCommonStream::get_alsa_format() const
 {
   switch (stream_info_.format) {
