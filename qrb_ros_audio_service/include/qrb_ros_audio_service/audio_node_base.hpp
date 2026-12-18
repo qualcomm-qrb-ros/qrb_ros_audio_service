@@ -64,6 +64,9 @@ protected:
       uint64_t usec);
   // called in the audio backend thread
   virtual void on_stream_event(uint32_t stream_handle, qrb::audio_manager::StreamEventType event);
+  // called for the parameter which can be changed, the derived class handles its parameters and
+  // calls this one for the others, set the reason and return false to reject the change
+  virtual bool update_parameter(const rclcpp::Parameter & param, std::string & reason);
 
   // the read only parameters can be changed only in the unconfigured state
   void add_read_only_parameters(const std::vector<std::string> & names);

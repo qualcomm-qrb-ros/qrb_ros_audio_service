@@ -76,6 +76,8 @@ uint32_t audio_stream_open(const AudioStreamInfo & stream_info,
     stream_event_callback_func event_callback);
 int audio_stream_start(uint32_t stream_handle);
 int audio_stream_mute(uint32_t stream_handle, bool mute);
+// volume range is (0, 100], only playback streams support it
+int audio_stream_set_volume(uint32_t stream_handle, uint8_t volume);
 int audio_stream_stop(uint32_t stream_handle);
 int audio_stream_close(uint32_t stream_handle);
 int audio_stream_write(uint32_t stream_handle, const void * buf, size_t length);

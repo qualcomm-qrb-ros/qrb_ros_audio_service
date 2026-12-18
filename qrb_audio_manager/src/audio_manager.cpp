@@ -140,6 +140,8 @@ static bool audio_common_stream_cb(const void * const payload,
       return audio_stream_close(ac_handle) == 0;
     case StreamCommand::MUTE:
       return audio_stream_mute(ac_handle, configs->mute) == 0;
+    case StreamCommand::VOLUME:
+      return audio_stream_set_volume(ac_handle, configs->volume) == 0;
     default:
       return false;
   }
@@ -400,6 +402,22 @@ bool AudioManager::mute_stream(uint32_t stream_handle, bool mute)
         "mute stream handle 0x" << (std::ostringstream() << std::hex << stream_handle).str());
     auto playback_stream = std::static_pointer_cast<PlaybackStream>(stream);
     ret = playback_stream->set_mute(mute);
+  }
+
+  return ret;
+}
+
+bool AudioManager::set_stream_volume(uint32_t stream_handle, uint8_t volume)
+{
+  auto ret = false;
+
+  auto stream = find_stream(stream_handle);
+  if (stream && (stream->get_stream_configs().type == StreamType::PLAYBACK)) {
+    AM_LOGD(LOG_TAG, "set stream handle 0x"
+                         << (std::ostringstream() << std::hex << stream_handle).str() << " volume "
+                         << static_cast<int>(volume));
+    auto playback_stream = std::static_pointer_cast<PlaybackStream>(stream);
+    ret = playback_stream->set_volume(volume);
   }
 
   return ret;

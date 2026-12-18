@@ -816,8 +816,9 @@ PlaybackStream::PlaybackStream(string filepath, std::shared_ptr<pa_sample_spec> 
 int PlaybackStream::start_stream()
 {
   pa_buffer_attr buffer_attr;
-  pa_stream_flags_t flags =
-      static_cast<pa_stream_flags_t>(PA_STREAM_NOFLAGS | PA_STREAM_EARLY_REQUESTS);
+  // the stream is started unmuted, the mute state restored by the server isn't used
+  pa_stream_flags_t flags = static_cast<pa_stream_flags_t>(
+      PA_STREAM_NOFLAGS | PA_STREAM_EARLY_REQUESTS | PA_STREAM_START_UNMUTED);
   pa_cvolume volume;
   uint32_t buffer_duration_ms = (buffer_ms > 0) ? buffer_ms : PLAYBACK_BUFFER_DURATION_MS;
 
@@ -941,6 +942,39 @@ int PlaybackStream::write_data(const void * buf, size_t length)
   }
   pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
   return bytes_total_written;
+}
+
+int PlaybackStream::set_stream_volume(uint8_t volume)
+{
+  int ret = 0;
+  pa_cvolume cvolume;
+
+  if (volume <= STREAM_VOL_MIN || volume > STREAM_VOL_MAX) {
+    LOGE("volume(%d) out of range", volume);
+    return -EINVAL;
+  }
+
+  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
+  if (get_stream_state() != PA_STREAM_READY) {
+    LOGE("stream state(%d) error, set volume fail", get_stream_state());
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+    return -EPERM;
+  }
+
+  pa_cvolume_set(&cvolume, sample_spec->channels, PA_VOLUME_NORM * volume / STREAM_VOL_MAX);
+  uint32_t stream_index = pa_stream_get_index(get_stream_handle());
+  pa_operation * op = pa_context_set_sink_input_volume(
+      PulseCommonStream::pulse_context_, stream_index, &cvolume, nullptr, nullptr);
+  if (!op) {
+    LOGE("failed to set stream(%p) volume to %d", static_cast<void *>(get_stream_handle()), volume);
+    ret = -EIO;
+  } else {
+    stream_volume = volume;
+    pa_operation_unref(op);
+  }
+  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+
+  return ret;
 }
 
 void PlaybackStream::stream_data_callback(pa_stream * stream, size_t length, void * userdata)

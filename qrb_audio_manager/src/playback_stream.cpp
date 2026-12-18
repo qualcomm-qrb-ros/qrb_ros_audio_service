@@ -74,5 +74,31 @@ bool PlaybackStream::set_mute(bool mute)
   return ret;
 }
 
+bool PlaybackStream::set_volume(uint8_t volume)
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  bool ret = false;
+  uint8_t tmp_volume = stream_configs_.volume;
+  auto domain_cb = get_domain_cb(DOMAIN_ID_AUDIO_COMMON);
+
+  if (!domain_cb) {
+    AM_LOGE(LOG_TAG, "domain cb is nullptr");
+    return ret;
+  }
+
+  if (stream_configs_.state == StreamState::STARTED) {
+    stream_configs_.volume = volume;
+    auto domain_handle = get_domain_handle(DOMAIN_ID_AUDIO_COMMON);
+    ret = domain_cb(
+        static_cast<const void *>(&stream_configs_), StreamCommand::VOLUME, domain_handle);
+    if (!ret)
+      stream_configs_.volume = tmp_volume;
+  } else {
+    AM_LOGE(LOG_TAG, "state" << static_cast<int>(stream_configs_.state));
+  }
+
+  return ret;
+}
+
 }  // namespace audio_manager
 }  // namespace qrb

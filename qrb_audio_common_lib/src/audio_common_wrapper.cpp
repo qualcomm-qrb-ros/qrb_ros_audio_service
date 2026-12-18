@@ -141,6 +141,20 @@ int audio_stream_mute(uint32_t stream_handle, bool mute)
   return stream->mute_stream(mute);
 }
 
+int audio_stream_set_volume(uint32_t stream_handle, uint8_t volume)
+{
+  if (stream_handle == 0) {
+    LOGE("audio_stream_set_volume: Invalid stream_handle");
+    return -EIO;
+  }
+  IAudioStream * stream = IAudioStream::get_stream(stream_handle);
+  if (!stream) {
+    LOGE("audio_stream_set_volume: Invalid stream");
+    return -EIO;
+  }
+  return stream->set_stream_volume(volume);
+}
+
 int audio_stream_stop(uint32_t stream_handle)
 {
   if (stream_handle == 0) {

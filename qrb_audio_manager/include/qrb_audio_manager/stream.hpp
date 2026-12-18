@@ -52,7 +52,8 @@ enum class StreamCommand
   STOP,
   CLOSE,
   MUTE,
-  EOS
+  EOS,
+  VOLUME
 };
 
 enum class StreamEventType
@@ -183,6 +184,7 @@ public:
       uint32_t buffer_ms,
       StreamListener listener);
   bool set_mute(bool mute);
+  bool set_volume(uint8_t volume);
 };
 
 }  // namespace audio_manager

@@ -68,6 +68,7 @@ public:
   virtual bool release_stream(uint32_t stream_handle) = 0;
   virtual bool release_streams(const std::vector<uint32_t> & stream_handles) = 0;
   virtual bool mute_stream(uint32_t stream_handle, bool mute) = 0;
+  virtual bool set_stream_volume(uint32_t stream_handle, uint8_t volume) = 0;
   virtual bool write_stream(uint32_t stream_handle, const void * data, size_t size) = 0;
   virtual const std::map<std::string, std::string> & get_buildin_sounds() = 0;
   virtual void clean() = 0;
@@ -142,6 +143,7 @@ public:
   bool release_stream(uint32_t stream_handle) override;
   bool release_streams(const std::vector<uint32_t> & stream_handles) override;
   bool mute_stream(uint32_t stream_handle, bool mute) override;
+  bool set_stream_volume(uint32_t stream_handle, uint8_t volume) override;
   bool write_stream(uint32_t stream_handle, const void * data, size_t size) override;
   const std::map<std::string, std::string> & get_buildin_sounds() override;
   static void set_stream_data_callback(stream_data_cb_t cb);

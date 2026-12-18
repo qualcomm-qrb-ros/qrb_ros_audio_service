@@ -76,6 +76,7 @@ public:
   ~AlsaPlaybackStream() override;
   int start_stream() override;
   int write_data(const void * buf, size_t size) override;
+  int set_stream_volume(uint8_t volume) override;
 
 private:
   void file_playback_thread();
