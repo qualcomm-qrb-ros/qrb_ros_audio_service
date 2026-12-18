@@ -21,7 +21,10 @@ PlaybackStream::PlaybackStream(uint32_t stream_handle,
     uint8_t volume,
     std::string play_mode,
     int8_t repeat,
-    std::string subs_name)
+    std::string subs_name,
+    std::string device,
+    uint32_t buffer_ms,
+    StreamListener listener)
   : Stream(stream_handle, sample_rate, channels, sample_format, coding_format)
 {
   AM_LOGD(LOG_TAG, "stream handle 0x"
@@ -30,7 +33,8 @@ PlaybackStream::PlaybackStream(uint32_t stream_handle,
                        << static_cast<int>(channels) << ", sample_format "
                        << static_cast<int>(sample_format) << ", coding_format " << coding_format
                        << ", volume " << static_cast<int>(volume) << ", play_mode " << play_mode
-                       << ", repeat " << static_cast<int>(repeat) << ", source " << source);
+                       << ", repeat " << static_cast<int>(repeat) << ", source " << source
+                       << ", device " << device << ", buffer_ms " << buffer_ms);
 
   stream_configs_.type = StreamType::PLAYBACK;
   stream_configs_.source = source;
@@ -38,6 +42,9 @@ PlaybackStream::PlaybackStream(uint32_t stream_handle,
   stream_configs_.play_mode = play_mode;
   stream_configs_.repeat = repeat;
   stream_configs_.subs_name = subs_name;
+  stream_configs_.device = device;
+  stream_configs_.buffer_ms = buffer_ms;
+  stream_configs_.listener = listener;
 
   stream_configs_.state = StreamState::INIT;
 }

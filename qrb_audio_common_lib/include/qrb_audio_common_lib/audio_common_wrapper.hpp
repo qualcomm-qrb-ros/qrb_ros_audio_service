@@ -30,6 +30,8 @@ enum class StreamEvent
   StreamTimestamp,
   StreamData,
   StreamEos,
+  StreamUnderflow,
+  StreamOverflow,
 };
 
 struct StreamEventData
@@ -50,6 +52,10 @@ struct AudioStreamInfo
   bool need_timestamp = false;
   bool pcm_mode = false;
   int32_t repeat = 0;
+  // 0 means using the default value of the backend
+  uint32_t fragment_ms = 0;
+  uint32_t buffer_ms = 0;
+  float gain = 0;
 };
 
 using stream_event_callback_func = std::function<void(StreamEvent, StreamEventData, void *)>;
@@ -63,6 +69,8 @@ enum class AudioBackend
 
 AudioBackend detect_audio_backend();
 int audio_backend_prepare(uint32_t timeout_ms);
+// empty name means the default device and returns true, call audio_backend_prepare() first
+bool audio_device_exists(StreamType type, const std::string & name);
 
 uint32_t audio_stream_open(const AudioStreamInfo & stream_info,
     stream_event_callback_func event_callback);

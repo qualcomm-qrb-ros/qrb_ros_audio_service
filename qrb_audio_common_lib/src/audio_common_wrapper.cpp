@@ -81,6 +81,18 @@ int audio_backend_prepare(uint32_t timeout_ms)
   }
 }
 
+bool audio_device_exists(StreamType type, const std::string & name)
+{
+  if (g_backend == AudioBackend::ALSA) {
+    return AlsaCommonStream::audio_device_exists(type, name);
+  } else if (g_backend == AudioBackend::PULSEAUDIO) {
+    return PulseCommonStream::audio_device_exists(type, name);
+  } else {
+    LOGE("audio_device_exists: No supported backend is available");
+    return false;
+  }
+}
+
 uint32_t audio_stream_open(const AudioStreamInfo & stream_info,
     stream_event_callback_func event_callback)
 {

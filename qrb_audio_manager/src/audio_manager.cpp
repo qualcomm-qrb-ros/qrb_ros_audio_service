@@ -63,6 +63,10 @@ static bool audio_common_stream_cb(const void * const payload,
       info.format = configs->sample_format;
       info.volume = configs->volume;
       info.repeat = configs->repeat;
+      info.device = configs->device;
+      info.fragment_ms = configs->fragment_ms;
+      info.buffer_ms = configs->buffer_ms;
+      info.gain = configs->gain;
 
       if (configs->type == StreamType::PLAYBACK) {
         info.type = qrb::audio_common_lib::StreamType::Playback;
@@ -72,37 +76,57 @@ static bool audio_common_stream_cb(const void * const payload,
       } else {
         info.type = qrb::audio_common_lib::StreamType::Capture;
         info.file_path = configs->source;
-        if (configs->pub_pcm || !configs->pub_name.empty())
+        if (configs->pub_pcm || !configs->pub_name.empty() || configs->listener.on_data)
           info.pcm_mode = true;
       }
 
-      auto event_cb = [am_handle](StreamEvent event, StreamEventData data, void * userdata) {
+      auto listener = configs->listener;
+      auto event_cb = [am_handle, listener](
+                          StreamEvent event, StreamEventData data, void * userdata) {
         uint32_t handle = static_cast<uint32_t>(reinterpret_cast<intptr_t>(userdata));
         std::string cmd_str;
         bool result = true;
+        StreamEventType event_type = StreamEventType::START;
         switch (event) {
           case StreamEvent::StreamStart:
             cmd_str = audio_stream_cmd_name[StreamCommand::START];
+            event_type = StreamEventType::START;
             break;
           case StreamEvent::StreamStoped:
             cmd_str = audio_stream_cmd_name[StreamCommand::STOP];
+            event_type = StreamEventType::STOP;
             break;
           case StreamEvent::StreamAbort:
             cmd_str = audio_stream_cmd_name[StreamCommand::STOP];
             result = false;
+            event_type = StreamEventType::ABORT;
             break;
           case StreamEvent::StreamEos:
             cmd_str = audio_stream_cmd_name[StreamCommand::EOS];
+            event_type = StreamEventType::EOS;
             break;
           case StreamEvent::StreamData:
-            if (g_stream_data_cb) {
+            if (listener.on_data) {
+              listener.on_data(am_handle, data.data_buf, data.usec);
+            } else if (g_stream_data_cb) {
               g_stream_data_cb(am_handle, data.data_buf, data.usec);
             }
+            return;
+          case StreamEvent::StreamUnderflow:
+            if (listener.on_event)
+              listener.on_event(am_handle, StreamEventType::UNDERFLOW);
+            return;
+          case StreamEvent::StreamOverflow:
+            if (listener.on_event)
+              listener.on_event(am_handle, StreamEventType::OVERFLOW);
             return;
           default:
             return;
         }
         AudioManager::on_task_completed(DOMAIN_ID_AUDIO_COMMON, am_handle, handle, cmd_str, result);
+        // called after on_task_completed() to avoid holding the lock of AudioManager
+        if (listener.on_event)
+          listener.on_event(am_handle, event_type);
       };
 
       ac_handle = audio_stream_open(info, event_cb);
@@ -161,6 +185,23 @@ uint32_t AudioManager::create_playback_stream(std::string source,
     int8_t repeat,
     std::string subs_name)
 {
+  return create_playback_stream(source, sample_rate, channels, sample_format, coding_format, volume,
+      play_mode, repeat, subs_name, "", 0, StreamListener());
+}
+
+uint32_t AudioManager::create_playback_stream(std::string source,
+    uint32_t sample_rate,
+    uint8_t channels,
+    uint8_t sample_format,
+    std::string coding_format,
+    uint8_t volume,
+    std::string play_mode,
+    int8_t repeat,
+    std::string subs_name,
+    std::string device,
+    uint32_t buffer_ms,
+    StreamListener listener)
+{
   auto stream_handle = generate_key();
   {
     std::lock_guard<std::mutex> lock(streams_mutex_);
@@ -173,8 +214,9 @@ uint32_t AudioManager::create_playback_stream(std::string source,
   if (it != buildin_sounds_.end())
     source = it->second;
 
-  std::shared_ptr<Stream> stream_ptr = std::make_shared<PlaybackStream>(stream_handle, source,
-      sample_rate, channels, sample_format, coding_format, volume, play_mode, repeat, subs_name);
+  std::shared_ptr<Stream> stream_ptr =
+      std::make_shared<PlaybackStream>(stream_handle, source, sample_rate, channels, sample_format,
+          coding_format, volume, play_mode, repeat, subs_name, device, buffer_ms, listener);
 
   if (!stream_ptr->open()) {
     stream_ptr = nullptr;
@@ -210,6 +252,22 @@ uint32_t AudioManager::create_record_stream(uint32_t sample_rate,
     bool pub_pcm,
     std::string pub_name)
 {
+  return create_record_stream(sample_rate, channels, sample_format, coding_format, source, pub_pcm,
+      pub_name, "", 0, 0, StreamListener());
+}
+
+uint32_t AudioManager::create_record_stream(uint32_t sample_rate,
+    uint8_t channels,
+    uint8_t sample_format,
+    std::string coding_format,
+    std::string source,
+    bool pub_pcm,
+    std::string pub_name,
+    std::string device,
+    uint32_t fragment_ms,
+    float gain,
+    StreamListener listener)
+{
   auto stream_handle = generate_key();
   {
     std::lock_guard<std::mutex> lock(streams_mutex_);
@@ -218,8 +276,9 @@ uint32_t AudioManager::create_record_stream(uint32_t sample_rate,
     }
   }
 
-  std::shared_ptr<Stream> stream_ptr = std::make_shared<RecordStream>(stream_handle, sample_rate,
-      channels, sample_format, coding_format, source, pub_pcm, pub_name);
+  std::shared_ptr<Stream> stream_ptr =
+      std::make_shared<RecordStream>(stream_handle, sample_rate, channels, sample_format,
+          coding_format, source, pub_pcm, pub_name, device, fragment_ms, gain, listener);
 
   if (!stream_ptr->open()) {
     stream_ptr = nullptr;
