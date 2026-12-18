@@ -596,6 +596,7 @@ uint32_t PulseCommonStream::audio_stream_open(const AudioStreamInfo & stream_inf
   stream->pcm_mode = stream_info.pcm_mode;
   stream->device = stream_info.device;
   stream->fragment_ms = stream_info.fragment_ms;
+  stream->buffer_ms = stream_info.buffer_ms;
   stream->gain = stream_info.gain;
 
   if (stream_info.need_timestamp) {
@@ -815,9 +816,11 @@ PlaybackStream::PlaybackStream(string filepath, std::shared_ptr<pa_sample_spec> 
 int PlaybackStream::start_stream()
 {
   pa_buffer_attr buffer_attr;
-  pa_stream_flags_t flags =
-      static_cast<pa_stream_flags_t>(PA_STREAM_NOFLAGS | PA_STREAM_EARLY_REQUESTS);
+  // the stream is started unmuted, the mute state restored by the server isn't used
+  pa_stream_flags_t flags = static_cast<pa_stream_flags_t>(
+      PA_STREAM_NOFLAGS | PA_STREAM_EARLY_REQUESTS | PA_STREAM_START_UNMUTED);
   pa_cvolume volume;
+  uint32_t buffer_duration_ms = (buffer_ms > 0) ? buffer_ms : PLAYBACK_BUFFER_DURATION_MS;
 
   LOGD("enter");
 
@@ -831,16 +834,14 @@ int PlaybackStream::start_stream()
 
   buffer_attr.maxlength = (uint32_t)-1;
   buffer_attr.tlength = (uint32_t)-1;
-  buffer_attr.prebuf =
-      pa_usec_to_bytes(PLAYBACK_BUFFER_DURATION_MS * PA_USEC_PER_MSEC, sample_spec.get());
-  buffer_attr.minreq =
-      pa_usec_to_bytes(PLAYBACK_BUFFER_DURATION_MS * PA_USEC_PER_MSEC, sample_spec.get());
+  buffer_attr.prebuf = pa_usec_to_bytes(buffer_duration_ms * PA_USEC_PER_MSEC, sample_spec.get());
+  buffer_attr.minreq = pa_usec_to_bytes(buffer_duration_ms * PA_USEC_PER_MSEC, sample_spec.get());
   buffer_attr.fragsize = (uint32_t)-1;
 
   pa_cvolume_set(&volume, sample_spec->channels, PA_VOLUME_NORM * stream_volume / STREAM_VOL_MAX);
 
-  if (pa_stream_connect_playback(
-          get_stream_handle(), nullptr, &buffer_attr, flags, &volume, nullptr)) {
+  if (pa_stream_connect_playback(get_stream_handle(), device.empty() ? nullptr : device.c_str(),
+          &buffer_attr, flags, &volume, nullptr)) {
     LOGE("pa_stream_connect_playback() failed: %s",
         pa_strerror(pa_context_errno(PulseCommonStream::pulse_context_)));
     pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
@@ -941,6 +942,78 @@ int PlaybackStream::write_data(const void * buf, size_t length)
   }
   pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
   return bytes_total_written;
+}
+
+static void pcm_drain_complete(pa_stream * stream, int success, void * userdata)
+{
+  (void)stream;
+  PlaybackStream * current_stream = static_cast<PlaybackStream *>(userdata);
+  uint32_t stream_handle = IAudioStream::get_handle(current_stream);
+  StreamEventData dummy_data{};
+
+  LOGD("pcm drain complete, success(%d)", success);
+  if (success)
+    current_stream->event_cb(
+        StreamEvent::StreamDrained, dummy_data, (void *)(intptr_t)stream_handle);
+}
+
+int PlaybackStream::drain_stream()
+{
+  if (!pcm_mode)
+    return -EINVAL;
+
+  int ret = 0;
+  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
+  if (get_stream_state() != PA_STREAM_READY) {
+    LOGE("stream state(%d) error, drain fail", get_stream_state());
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+    return -EPERM;
+  }
+
+  // the operation is cancelled without the callback when the stream is closed
+  pa_operation * op = pa_stream_drain(get_stream_handle(), pcm_drain_complete, this);
+  if (!op) {
+    LOGE("pa_stream_drain failed(%s)", pa_strerror(pa_context_errno(pulse_context_)));
+    ret = -EIO;
+  } else {
+    pa_operation_unref(op);
+  }
+  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+
+  return ret;
+}
+
+int PlaybackStream::set_stream_volume(uint8_t volume)
+{
+  int ret = 0;
+  pa_cvolume cvolume;
+
+  if (volume <= STREAM_VOL_MIN || volume > STREAM_VOL_MAX) {
+    LOGE("volume(%d) out of range", volume);
+    return -EINVAL;
+  }
+
+  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
+  if (get_stream_state() != PA_STREAM_READY) {
+    LOGE("stream state(%d) error, set volume fail", get_stream_state());
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+    return -EPERM;
+  }
+
+  pa_cvolume_set(&cvolume, sample_spec->channels, PA_VOLUME_NORM * volume / STREAM_VOL_MAX);
+  uint32_t stream_index = pa_stream_get_index(get_stream_handle());
+  pa_operation * op = pa_context_set_sink_input_volume(
+      PulseCommonStream::pulse_context_, stream_index, &cvolume, nullptr, nullptr);
+  if (!op) {
+    LOGE("failed to set stream(%p) volume to %d", static_cast<void *>(get_stream_handle()), volume);
+    ret = -EIO;
+  } else {
+    stream_volume = volume;
+    pa_operation_unref(op);
+  }
+  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+
+  return ret;
 }
 
 void PlaybackStream::stream_data_callback(pa_stream * stream, size_t length, void * userdata)

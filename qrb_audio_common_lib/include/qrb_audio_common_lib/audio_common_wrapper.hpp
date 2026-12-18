@@ -32,6 +32,7 @@ enum class StreamEvent
   StreamEos,
   StreamUnderflow,
   StreamOverflow,
+  StreamDrained,
 };
 
 struct StreamEventData
@@ -54,6 +55,7 @@ struct AudioStreamInfo
   int32_t repeat = 0;
   // 0 means using the default value of the backend
   uint32_t fragment_ms = 0;
+  uint32_t buffer_ms = 0;
   float gain = 0;
 };
 
@@ -75,9 +77,14 @@ uint32_t audio_stream_open(const AudioStreamInfo & stream_info,
     stream_event_callback_func event_callback);
 int audio_stream_start(uint32_t stream_handle);
 int audio_stream_mute(uint32_t stream_handle, bool mute);
+// volume range is (0, 100], only playback streams support it
+int audio_stream_set_volume(uint32_t stream_handle, uint8_t volume);
 int audio_stream_stop(uint32_t stream_handle);
 int audio_stream_close(uint32_t stream_handle);
 int audio_stream_write(uint32_t stream_handle, const void * buf, size_t length);
+// play the written data of the pcm mode playback stream even if it isn't prebuffered,
+// StreamDrained is sent when it's played, only the pulse backend supports it
+int audio_stream_drain(uint32_t stream_handle);
 
 }  // namespace audio_common_lib
 }  // namespace qrb

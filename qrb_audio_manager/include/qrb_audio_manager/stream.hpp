@@ -52,7 +52,8 @@ enum class StreamCommand
   STOP,
   CLOSE,
   MUTE,
-  EOS
+  EOS,
+  VOLUME
 };
 
 enum class StreamEventType
@@ -62,7 +63,8 @@ enum class StreamEventType
   EOS,
   ABORT,
   UNDERFLOW,
-  OVERFLOW
+  OVERFLOW,
+  DRAINED
 };
 
 using stream_data_cb_t =
@@ -98,6 +100,7 @@ struct StreamConfigs
   std::string subs_name;
   std::string device;
   uint32_t fragment_ms{0};
+  uint32_t buffer_ms{0};
   float gain{0};
   StreamListener listener;
 };
@@ -178,8 +181,12 @@ public:
       uint8_t volume,
       std::string play_mode,
       int8_t repeat,
-      std::string subs_name);
+      std::string subs_name,
+      std::string device,
+      uint32_t buffer_ms,
+      StreamListener listener);
   bool set_mute(bool mute);
+  bool set_volume(uint8_t volume);
 };
 
 }  // namespace audio_manager

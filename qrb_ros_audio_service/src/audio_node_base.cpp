@@ -263,17 +263,30 @@ rcl_interfaces::msg::SetParametersResult AudioNodeBase::on_set_parameters(
   }
 
   for (const auto & param : params) {
-    if (param.get_name() == "mute") {
-      mute_ = param.as_bool();
-      RCLCPP_INFO(this->get_logger(), "mute set to %s", mute_ ? "true" : "false");
-    } else if (param.get_name() == "enable_latency_log") {
-      latency_log_enabled_ = param.as_bool();
-      RCLCPP_INFO(this->get_logger(), "enable_latency_log set to %s",
-          latency_log_enabled_ ? "true" : "false");
+    if (!update_parameter(param, result.reason)) {
+      result.successful = false;
+      RCLCPP_ERROR(this->get_logger(), "%s", result.reason.c_str());
+      return result;
     }
   }
 
   return result;
+}
+
+bool AudioNodeBase::update_parameter(const rclcpp::Parameter & param, std::string & reason)
+{
+  (void)reason;
+
+  if (param.get_name() == "mute") {
+    mute_ = param.as_bool();
+    RCLCPP_INFO(this->get_logger(), "mute set to %s", mute_ ? "true" : "false");
+  } else if (param.get_name() == "enable_latency_log") {
+    latency_log_enabled_ = param.as_bool();
+    RCLCPP_INFO(this->get_logger(), "enable_latency_log set to %s",
+        latency_log_enabled_ ? "true" : "false");
+  }
+
+  return true;
 }
 
 bool AudioNodeBase::read_parameters()

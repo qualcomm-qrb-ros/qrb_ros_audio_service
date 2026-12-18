@@ -26,7 +26,8 @@ std::map<StreamCommand, std::string> audio_stream_cmd_name {
   { StreamCommand::STOP, "stop" },
   { StreamCommand::CLOSE, "close" },
   { StreamCommand::MUTE, "mute" },
-  { StreamCommand::EOS, "eos" }
+  { StreamCommand::EOS, "eos" },
+  { StreamCommand::VOLUME, "volume" }
 };
 // clang-format on
 

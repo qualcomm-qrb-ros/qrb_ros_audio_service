@@ -516,6 +516,17 @@ int AlsaPlaybackStream::write_data(const void * buf, size_t size)
   return static_cast<int>(size);
 }
 
+int AlsaPlaybackStream::set_stream_volume(uint8_t volume)
+{
+  if (volume == 0 || volume > 100) {
+    LOGE("volume(%d) out of range", volume);
+    return -EINVAL;
+  }
+  volume_ = volume;
+  LOGD("volume: %d", volume);
+  return 0;
+}
+
 AlsaCaptureStream::AlsaCaptureStream(const AudioStreamInfo & info, stream_event_callback_func cb)
   : AlsaCommonStream(info, cb)
 {

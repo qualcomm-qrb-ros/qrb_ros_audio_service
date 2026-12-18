@@ -27,6 +27,8 @@ public:
   virtual int mute_stream(bool mute) = 0;
   virtual int pause_stream(bool pause);
   virtual int write_data(const void * buf, size_t size);
+  virtual int drain_stream();
+  virtual int set_stream_volume(uint8_t volume);
 
   stream_event_callback_func event_cb = nullptr;
   bool pcm_mode = false;

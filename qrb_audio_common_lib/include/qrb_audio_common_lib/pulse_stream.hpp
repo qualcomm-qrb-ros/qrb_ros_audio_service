@@ -87,6 +87,7 @@ public:
 
   std::string device;
   uint32_t fragment_ms = 0;
+  uint32_t buffer_ms = 0;
   float gain = 0;
 
   virtual ~PulseCommonStream();
@@ -116,6 +117,8 @@ public:
   virtual int sndfile_open();
   int start_stream() override;
   int write_data(const void * buf, size_t size) override;
+  int drain_stream() override;
+  int set_stream_volume(uint8_t volume) override;
   static void stream_data_callback(pa_stream * stream, size_t length, void * userdata);
   size_t sndfile_transfer_data(void * data, size_t length);
 };

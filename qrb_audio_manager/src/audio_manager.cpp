@@ -65,6 +65,7 @@ static bool audio_common_stream_cb(const void * const payload,
       info.repeat = configs->repeat;
       info.device = configs->device;
       info.fragment_ms = configs->fragment_ms;
+      info.buffer_ms = configs->buffer_ms;
       info.gain = configs->gain;
 
       if (configs->type == StreamType::PLAYBACK) {
@@ -119,6 +120,10 @@ static bool audio_common_stream_cb(const void * const payload,
             if (listener.on_event)
               listener.on_event(am_handle, StreamEventType::OVERFLOW);
             return;
+          case StreamEvent::StreamDrained:
+            if (listener.on_event)
+              listener.on_event(am_handle, StreamEventType::DRAINED);
+            return;
           default:
             return;
         }
@@ -139,6 +144,8 @@ static bool audio_common_stream_cb(const void * const payload,
       return audio_stream_close(ac_handle) == 0;
     case StreamCommand::MUTE:
       return audio_stream_mute(ac_handle, configs->mute) == 0;
+    case StreamCommand::VOLUME:
+      return audio_stream_set_volume(ac_handle, configs->volume) == 0;
     default:
       return false;
   }
@@ -186,6 +193,17 @@ bool AudioManager::write_stream(uint32_t stream_handle, const void * data, size_
   return audio_stream_write(ac_handle, data, size) >= 0;
 }
 
+bool AudioManager::drain_stream(uint32_t stream_handle)
+{
+  using namespace qrb::audio_common_lib;
+  auto stream = find_stream(stream_handle);
+  if (!stream)
+    return false;
+
+  uint32_t ac_handle = stream->get_domain_handle(DOMAIN_ID_AUDIO_COMMON);
+  return audio_stream_drain(ac_handle) >= 0;
+}
+
 uint32_t AudioManager::create_playback_stream(std::string source,
     uint32_t sample_rate,
     uint8_t channels,
@@ -195,6 +213,23 @@ uint32_t AudioManager::create_playback_stream(std::string source,
     std::string play_mode,
     int8_t repeat,
     std::string subs_name)
+{
+  return create_playback_stream(source, sample_rate, channels, sample_format, coding_format, volume,
+      play_mode, repeat, subs_name, "", 0, StreamListener());
+}
+
+uint32_t AudioManager::create_playback_stream(std::string source,
+    uint32_t sample_rate,
+    uint8_t channels,
+    uint8_t sample_format,
+    std::string coding_format,
+    uint8_t volume,
+    std::string play_mode,
+    int8_t repeat,
+    std::string subs_name,
+    std::string device,
+    uint32_t buffer_ms,
+    StreamListener listener)
 {
   auto stream_handle = generate_key();
   {
@@ -208,8 +243,9 @@ uint32_t AudioManager::create_playback_stream(std::string source,
   if (it != buildin_sounds_.end())
     source = it->second;
 
-  std::shared_ptr<Stream> stream_ptr = std::make_shared<PlaybackStream>(stream_handle, source,
-      sample_rate, channels, sample_format, coding_format, volume, play_mode, repeat, subs_name);
+  std::shared_ptr<Stream> stream_ptr =
+      std::make_shared<PlaybackStream>(stream_handle, source, sample_rate, channels, sample_format,
+          coding_format, volume, play_mode, repeat, subs_name, device, buffer_ms, listener);
 
   if (!stream_ptr->open()) {
     stream_ptr = nullptr;
@@ -392,6 +428,22 @@ bool AudioManager::mute_stream(uint32_t stream_handle, bool mute)
         "mute stream handle 0x" << (std::ostringstream() << std::hex << stream_handle).str());
     auto playback_stream = std::static_pointer_cast<PlaybackStream>(stream);
     ret = playback_stream->set_mute(mute);
+  }
+
+  return ret;
+}
+
+bool AudioManager::set_stream_volume(uint32_t stream_handle, uint8_t volume)
+{
+  auto ret = false;
+
+  auto stream = find_stream(stream_handle);
+  if (stream && (stream->get_stream_configs().type == StreamType::PLAYBACK)) {
+    AM_LOGD(LOG_TAG, "set stream handle 0x"
+                         << (std::ostringstream() << std::hex << stream_handle).str() << " volume "
+                         << static_cast<int>(volume));
+    auto playback_stream = std::static_pointer_cast<PlaybackStream>(stream);
+    ret = playback_stream->set_volume(volume);
   }
 
   return ret;
