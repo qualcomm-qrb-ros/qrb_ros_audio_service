@@ -53,3 +53,14 @@
 
 - Fix clang-format brace initialization spacing.
 - Contributors👉 Ronghui Zhu
+
+## 2.0.4 (2026-12-18)
+
+- Make the audio manager and the pulse environment thread safe, add a timeout to the pulse context initialization.
+- Add per-stream listener, device, fragment, buffer and gain settings to the audio manager and the common lib.
+- Add lifecycle nodes AudioCaptureNode and AudioPlaybackNode, one node for one audio channel.
+- Add the header and the format to AudioData, the lifecycle nodes stream AudioData.
+- Route the playback and record streams of the audio service through the lifecycle audio nodes, the audio service doesn't open the audio device.
+- Load the audio service and the lifecycle audio nodes into one container with the intra process communication by audio_service.launch.py and audio_service.yaml.
+- Remove the enable_latency_log parameter of the audio service.
+- Contributors👉 Chengheng Tan
