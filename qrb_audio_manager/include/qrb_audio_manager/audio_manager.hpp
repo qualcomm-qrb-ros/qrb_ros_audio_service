@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -42,6 +43,7 @@ public:
   virtual bool start_stream(uint32_t stream_handle) = 0;
   virtual bool stop_stream(uint32_t stream_handle) = 0;
   virtual bool release_stream(uint32_t stream_handle) = 0;
+  virtual bool release_streams(const std::vector<uint32_t> & stream_handles) = 0;
   virtual bool mute_stream(uint32_t stream_handle, bool mute) = 0;
   virtual bool write_stream(uint32_t stream_handle, const void * data, size_t size) = 0;
   virtual const std::map<std::string, std::string> & get_buildin_sounds() = 0;
@@ -95,6 +97,7 @@ public:
   bool start_stream(uint32_t stream_handle) override;
   bool stop_stream(uint32_t stream_handle) override;
   bool release_stream(uint32_t stream_handle) override;
+  bool release_streams(const std::vector<uint32_t> & stream_handles) override;
   bool mute_stream(uint32_t stream_handle, bool mute) override;
   bool write_stream(uint32_t stream_handle, const void * data, size_t size) override;
   const std::map<std::string, std::string> & get_buildin_sounds() override;
@@ -104,7 +107,7 @@ public:
       uint32_t audio_domain_handle,
       std::string cmd,
       bool result);
-  void clean() { streams_.clear(); };
+  void clean() override;
 
 private:
   AudioManager() : worker_([this] { this->worker_thread(std::ref(queue_)); }) {}
@@ -117,6 +120,7 @@ private:
   static AudioManager * instance_;
   static stream_data_cb_t stream_data_cb_;
   std::unordered_map<uint32_t, std::shared_ptr<Stream>> streams_{};
+  std::mutex streams_mutex_;
   std::map<std::string, std::string> buildin_sounds_{};
   MessageQueue queue_;
   std::thread worker_;

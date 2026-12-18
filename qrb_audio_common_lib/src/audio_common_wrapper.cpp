@@ -69,6 +69,18 @@ AudioBackend detect_audio_backend()
   return g_backend;
 }
 
+int audio_backend_prepare(uint32_t timeout_ms)
+{
+  if (g_backend == AudioBackend::ALSA) {
+    return 0;
+  } else if (g_backend == AudioBackend::PULSEAUDIO) {
+    return PulseCommonStream::prepare_pulse_env(timeout_ms);
+  } else {
+    LOGE("audio_backend_prepare: No supported backend is available");
+    return -ENODEV;
+  }
+}
+
 uint32_t audio_stream_open(const AudioStreamInfo & stream_info,
     stream_event_callback_func event_callback)
 {

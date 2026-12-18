@@ -8,6 +8,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <mutex>
 
 #include "qrb_audio_manager/am_log.hpp"
 
@@ -106,6 +107,7 @@ protected:
       uint8_t sample_format,
       std::string coding_format);
   StreamConfigs stream_configs_;
+  std::mutex mutex_;
   std::function<bool(const void * const, StreamCommand, uint32_t &)> get_domain_cb(
       uint8_t domain_id);
 

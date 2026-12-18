@@ -62,6 +62,7 @@ enum class AudioBackend
 };
 
 AudioBackend detect_audio_backend();
+int audio_backend_prepare(uint32_t timeout_ms);
 
 uint32_t audio_stream_open(const AudioStreamInfo & stream_info,
     stream_event_callback_func event_callback);

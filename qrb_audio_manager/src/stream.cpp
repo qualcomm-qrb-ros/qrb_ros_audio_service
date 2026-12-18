@@ -47,6 +47,7 @@ Stream::Stream(uint32_t stream_handle,
 
 bool Stream::open()
 {
+  std::lock_guard<std::mutex> lock(mutex_);
   auto ret = false;
   auto domain_cb = get_domain_cb(DOMAIN_ID_AUDIO_COMMON);
   auto domain_handle = get_domain_handle(DOMAIN_ID_AUDIO_COMMON);
@@ -73,6 +74,7 @@ bool Stream::open()
 
 bool Stream::start()
 {
+  std::lock_guard<std::mutex> lock(mutex_);
   auto ret = false;
   auto domain_cb = get_domain_cb(DOMAIN_ID_AUDIO_COMMON);
 
@@ -100,6 +102,7 @@ bool Stream::start()
 
 bool Stream::stop()
 {
+  std::lock_guard<std::mutex> lock(mutex_);
   auto ret = false;
   auto domain_cb = get_domain_cb(DOMAIN_ID_AUDIO_COMMON);
 
@@ -127,6 +130,7 @@ bool Stream::stop()
 
 bool Stream::close()
 {
+  std::lock_guard<std::mutex> lock(mutex_);
   auto ret = false;
   auto domain_cb = get_domain_cb(DOMAIN_ID_AUDIO_COMMON);
 
@@ -135,7 +139,8 @@ bool Stream::close()
     return ret;
   }
 
-  if (stream_configs_.state == StreamState::STOPPED) {
+  if ((stream_configs_.state == StreamState::OPENED) ||
+      (stream_configs_.state == StreamState::STOPPED)) {
     auto domain_handle = get_domain_handle(DOMAIN_ID_AUDIO_COMMON);
     AM_LOGD(LOG_TAG, "close " << audio_stream_type_name[stream_configs_.type] +
                                      " stream, audio common handle is 0x"
