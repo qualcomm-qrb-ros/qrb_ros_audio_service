@@ -122,6 +122,8 @@ public:
   virtual bool start();
   virtual bool stop();
   virtual bool close();
+  // release the audio common stream in any state, the stream can't be used after it
+  virtual bool force_close();
   const StreamConfigs & get_stream_configs() { return stream_configs_; };
   bool get_domain_async_mode(uint8_t domain_id);
   uint32_t get_domain_handle(uint8_t domain_id);

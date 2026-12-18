@@ -47,6 +47,10 @@ private:
   std::unordered_map<uint32_t, rclcpp::Publisher<AudioData>::SharedPtr> capture_pubs_;
   std::unordered_map<uint32_t, rclcpp::Subscription<AudioData>::SharedPtr> playback_subs_;
 
+  // the streams created by this node, other nodes in the same process share the audio manager
+  std::vector<uint32_t> stream_handles_;
+  std::mutex stream_handles_mutex_;
+
   std::unordered_map<uint32_t, LatencyStats> capture_latency_stats_;
   std::unordered_map<uint32_t, LatencyStats> playback_latency_stats_;
   std::mutex latency_stats_mutex_;
@@ -65,6 +69,8 @@ private:
       const qrb_ros_audio_service_msgs::msg::AudioData::SharedPtr msg);
   void create_pcm_topic(uint32_t stream_handle, const std::string & topic_name, bool is_capture);
   void delete_pcm_topic(uint32_t stream_handle);
+  void add_stream_handle(uint32_t stream_handle);
+  void remove_stream_handle(uint32_t stream_handle);
   void update_latency_stats(std::unordered_map<uint32_t, LatencyStats> & stats_map,
       uint32_t handle,
       uint64_t latency_usec);

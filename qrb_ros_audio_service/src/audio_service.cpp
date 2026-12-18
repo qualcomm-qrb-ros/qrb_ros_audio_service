@@ -173,6 +173,19 @@ void AudioServer::delete_pcm_topic(uint32_t stream_handle)
   playback_subs_.erase(stream_handle);
 }
 
+void AudioServer::add_stream_handle(uint32_t stream_handle)
+{
+  std::lock_guard<std::mutex> lock(stream_handles_mutex_);
+  stream_handles_.push_back(stream_handle);
+}
+
+void AudioServer::remove_stream_handle(uint32_t stream_handle)
+{
+  std::lock_guard<std::mutex> lock(stream_handles_mutex_);
+  stream_handles_.erase(std::remove(stream_handles_.begin(), stream_handles_.end(), stream_handle),
+      stream_handles_.end());
+}
+
 void AudioServer::service_callback(const std::shared_ptr<rmw_request_id_t> request_header,
     const std::shared_ptr<AudioService::Request> request,
     std::shared_ptr<AudioService::Response> response)
@@ -224,6 +237,9 @@ void AudioServer::service_callback(const std::shared_ptr<rmw_request_id_t> reque
             stream_handle_by_create = am->create_playback_stream(source, sample_rate, channels,
                 sample_format, coding_format, volume, play_mode, repeat, topic_name);
             ret = true;
+            // the one touch playback stream is released by the audio manager
+            if (play_mode != "one-touch")
+              add_stream_handle(stream_handle_by_create);
             if (!topic_name.empty())
               create_pcm_topic(stream_handle_by_create, topic_name, false);
           } catch (const std::exception & e) {
@@ -242,6 +258,7 @@ void AudioServer::service_callback(const std::shared_ptr<rmw_request_id_t> reque
             stream_handle_by_create = am->create_record_stream(
                 sample_rate, channels, sample_format, coding_format, source, pub_pcm, topic_name);
             ret = true;
+            add_stream_handle(stream_handle_by_create);
             if (pub_pcm || !topic_name.empty())
               create_pcm_topic(stream_handle_by_create, topic_name, true);
           } catch (const std::exception & e) {
@@ -263,6 +280,7 @@ void AudioServer::service_callback(const std::shared_ptr<rmw_request_id_t> reque
     case static_cast<int>(AudioManagerCommand::RELEASE):
       ret = am->release_stream(stream_handle_req);
       delete_pcm_topic(stream_handle_req);
+      remove_stream_handle(stream_handle_req);
       break;
     case static_cast<int>(AudioManagerCommand::GETBUILDINSOUND):
       for (const auto & pair : am->get_buildin_sounds())
@@ -284,7 +302,16 @@ void AudioServer::service_callback(const std::shared_ptr<rmw_request_id_t> reque
 
 void AudioServer::shutdown_callback()
 {
-  AudioManager::get_instance()->clean();
+  std::vector<uint32_t> stream_handles;
+
+  {
+    std::lock_guard<std::mutex> lock(stream_handles_mutex_);
+    stream_handles.swap(stream_handles_);
+  }
+
+  // only release the streams created by this node, don't clean the audio manager
+  if (!stream_handles.empty())
+    AudioManager::get_instance()->release_streams(stream_handles);
 }
 
 }  // namespace audio_service

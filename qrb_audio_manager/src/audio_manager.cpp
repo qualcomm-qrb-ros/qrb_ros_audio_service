@@ -308,6 +308,8 @@ bool AudioManager::start_stream(uint32_t stream_handle)
   }
 
   if (!ret) {
+    if (stream)
+      stream->force_close();
     std::lock_guard<std::mutex> lock(streams_mutex_);
     streams_.erase(stream_handle);
     AM_LOGE(LOG_TAG,
@@ -328,7 +330,7 @@ bool AudioManager::stop_stream(uint32_t stream_handle)
     ret = stream->stop();
 
     try {
-      if (!stream->get_domain_async_mode(DOMAIN_ID_AUDIO_COMMON))
+      if (ret && !stream->get_domain_async_mode(DOMAIN_ID_AUDIO_COMMON))
         on_task_completed(DOMAIN_ID_AUDIO_COMMON, stream_handle,
             stream->get_domain_handle(DOMAIN_ID_AUDIO_COMMON),
             audio_stream_cmd_name[StreamCommand::STOP], ret);
@@ -337,6 +339,7 @@ bool AudioManager::stop_stream(uint32_t stream_handle)
     }
 
     if (!ret) {
+      stream->force_close();
       std::lock_guard<std::mutex> lock(streams_mutex_);
       streams_.erase(stream_handle);
       AM_LOGE(LOG_TAG,
@@ -513,8 +516,18 @@ void AudioManager::on_task_completed(int domain,
       }
 
       if (!result) {
-        instance_->streams_.erase(stream_handle);
-        AM_LOGE(LOG_TAG, "erase stream, handle 0x" << stream_handle_str);
+        if (!stream) {
+          AM_LOGE(LOG_TAG, "invalid audio common handle 0x" << audio_domain_handle_str);
+          return;
+        }
+
+        // called in the audio backend thread, the stream is released in the worker thread
+        struct as_message msg;
+        msg.stream_handle = stream_handle;
+        msg.command = StreamCommand::STOP;
+
+        AM_LOGE(LOG_TAG, "stream aborted, handle 0x" << stream_handle_str);
+        instance_->queue_.push(msg);
         return;
       }
 
