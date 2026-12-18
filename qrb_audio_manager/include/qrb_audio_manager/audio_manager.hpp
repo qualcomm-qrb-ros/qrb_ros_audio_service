@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -104,7 +105,7 @@ public:
       uint32_t audio_domain_handle,
       std::string cmd,
       bool result);
-  void clean() { streams_.clear(); };
+  void clean() override;
 
 private:
   AudioManager() : worker_([this] { this->worker_thread(std::ref(queue_)); }) {}
@@ -117,6 +118,7 @@ private:
   static AudioManager * instance_;
   static stream_data_cb_t stream_data_cb_;
   std::unordered_map<uint32_t, std::shared_ptr<Stream>> streams_{};
+  std::mutex streams_mutex_;
   std::map<std::string, std::string> buildin_sounds_{};
   MessageQueue queue_;
   std::thread worker_;

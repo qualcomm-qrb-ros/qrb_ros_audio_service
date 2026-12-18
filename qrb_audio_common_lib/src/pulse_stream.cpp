@@ -18,6 +18,7 @@ using namespace std;
 #define PLAYBACK_BUFFER_DURATION_MS 300
 #define CAPTURE_FRAGMENT_DURATION_MS 80
 #define RECORD_GAIN 8
+#define PULSE_WAIT_TIMEOUT_MS 5000
 
 namespace qrb
 {
@@ -32,6 +33,7 @@ pa_context * PulseCommonStream::pulse_context_ = nullptr;
 pa_time_event * PulseCommonStream::pulse_context_time_event_ = nullptr;
 pa_context_state_t PulseCommonStream::pulse_context_state_ = PA_CONTEXT_UNCONNECTED;
 std::set<PulseCommonStream *> PulseCommonStream::timestamp_streams_;
+std::mutex PulseCommonStream::pulse_env_mutex_;
 
 static const std::multimap<pa_sample_format_t, int> playback_format_map{
     {PA_SAMPLE_S16NE, SF_FORMAT_PCM_S8},
@@ -145,11 +147,13 @@ void PulseCommonStream::pulse_context_state_callback(pa_context * context, void 
       break;
     case PA_CONTEXT_FAILED:
       LOGI("pulse context state PA_CONTEXT_FAILED");
-      std::thread(clean_pulse_mainloop).detach();
       break;
     default:
       LOGE("pulse context state update error: %s", pa_strerror(pa_context_errno(context)));
   }
+
+  if (pulse_mainloop_)
+    pa_threaded_mainloop_signal(pulse_mainloop_, 0);
 }
 
 void PulseCommonStream::pulse_stream_state_callback(pa_stream * stream, void * userdata)
@@ -196,32 +200,74 @@ void PulseCommonStream::stream_overflow_callback(pa_stream * stream, void * user
   LOGD("Stream overrun.");
 }
 
+void PulseCommonStream::wait_timeout_callback(pa_mainloop_api * m,
+    pa_time_event * e,
+    const struct timeval * t,
+    void * userdata)
+{
+  (void)m;
+  (void)e;
+  (void)t;
+
+  *static_cast<bool *>(userdata) = true;
+  pa_threaded_mainloop_signal(pulse_mainloop_, 0);
+}
+
+// must be called with the mainloop lock held, not in the mainloop thread
+int PulseCommonStream::wait_mainloop_event(uint32_t timeout_ms, std::function<bool()> condition)
+{
+  bool timeout = false;
+  pa_time_event * time_event = nullptr;
+
+  if (pulse_context_ == nullptr)
+    return -EIO;
+
+  time_event = pa_context_rttime_new(pulse_context_,
+      pa_rtclock_now() + timeout_ms * PA_USEC_PER_MSEC, wait_timeout_callback, &timeout);
+  if (time_event == nullptr) {
+    LOGE("pa_context_rttime_new failed");
+    return -ENOMEM;
+  }
+
+  while (!condition() && !timeout)
+    pa_threaded_mainloop_wait(pulse_mainloop_);
+
+  pulse_mainloop_api_->time_free(time_event);
+
+  return condition() ? 0 : -ETIMEDOUT;
+}
+
 pa_threaded_mainloop * PulseCommonStream::init_pulse_env()
 {
-  static bool first_init = false;
-  bool need_start_mainloop = false;
-
   if (pulse_mainloop_ != nullptr && pulse_context_ != nullptr)
     return pulse_mainloop_;
 
   if (pulse_mainloop_ == nullptr) {
-    first_init = true;
-    need_start_mainloop = true;
     pulse_mainloop_ = pa_threaded_mainloop_new();
     if (!pulse_mainloop_) {
       LOGE("create pulse_mainloop_ fail");
       return nullptr;
     }
-  }
 
-  if (pulse_mainloop_api_ == nullptr)
     pulse_mainloop_api_ = pa_threaded_mainloop_get_api(pulse_mainloop_);
 
-  if (pulse_context_ == nullptr)
-    pulse_context_ = pa_context_new(pulse_mainloop_api_, "ros_context");
+    if (pa_threaded_mainloop_start(pulse_mainloop_) < 0) {
+      LOGE("pa_threaded_mainloop_start() failed.");
+      pa_threaded_mainloop_free(pulse_mainloop_);
+      pulse_mainloop_ = nullptr;
+      pulse_mainloop_api_ = nullptr;
+      return nullptr;
+    }
 
+    atexit(clean_pulse_mainloop);
+  }
+
+  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
+
+  pulse_context_ = pa_context_new(pulse_mainloop_api_, "ros_context");
   if (pulse_context_ == nullptr) {
     LOGE("pulseaudio context init fail");
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
     return nullptr;
   }
 
@@ -229,69 +275,121 @@ pa_threaded_mainloop * PulseCommonStream::init_pulse_env()
 
   if (pa_context_connect(pulse_context_, nullptr, PA_CONTEXT_NOFLAGS, nullptr) < 0) {
     LOGE("connect pulseaudio server fail %s", pa_strerror(pa_context_errno(pulse_context_)));
+    release_pulse_context();
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
     return nullptr;
   }
 
-  if (need_start_mainloop) {
-    if (pa_threaded_mainloop_start(pulse_mainloop_) < 0) {
-      LOGE("pa_threaded_mainloop_start() failed.");
-      pa_threaded_mainloop_free(pulse_mainloop_);
-      pulse_mainloop_ = nullptr;
-      return nullptr;
-    }
-  }
-
-  if (first_init)
-    atexit(clean_pulse_mainloop);
+  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
 
   return pulse_mainloop_;
 }
 
-void PulseCommonStream::clean_pulse_mainloop()
+// must be called with the mainloop lock held
+void PulseCommonStream::release_pulse_context()
 {
-  LOGD("enter");
   if (pulse_context_time_event_) {
-    if (pulse_mainloop_api_)
-      pulse_mainloop_api_->time_free(pulse_context_time_event_);
-
+    pulse_mainloop_api_->time_free(pulse_context_time_event_);
     pulse_context_time_event_ = nullptr;
   }
 
   if (pulse_context_) {
+    pa_context_set_state_callback(pulse_context_, nullptr, nullptr);
+    pa_context_disconnect(pulse_context_);
     pa_context_unref(pulse_context_);
     pulse_context_ = nullptr;
   }
-
-  if (pulse_mainloop_) {
-    pa_threaded_mainloop_stop(pulse_mainloop_);
-    pa_threaded_mainloop_free(pulse_mainloop_);
-    pulse_mainloop_ = nullptr;
-    pulse_mainloop_api_ = nullptr;
-  };
 }
 
-void PulseCommonStream::check_context_ready()
+void PulseCommonStream::clean_pulse_mainloop()
 {
-  for (;;) {
-    if (pulse_context_state_ == PA_CONTEXT_READY)
-      break;
-    usleep(5000);
+  std::lock_guard<std::mutex> lock(pulse_env_mutex_);
+
+  LOGD("enter");
+  if (pulse_mainloop_ == nullptr)
+    return;
+
+  pa_threaded_mainloop_stop(pulse_mainloop_);
+
+  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
+  release_pulse_context();
+  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+
+  pa_threaded_mainloop_free(pulse_mainloop_);
+  pulse_mainloop_ = nullptr;
+  pulse_mainloop_api_ = nullptr;
+}
+
+int PulseCommonStream::check_context_ready(uint32_t timeout_ms)
+{
+  int ret = 0;
+  pa_context_state_t state = PA_CONTEXT_UNCONNECTED;
+
+  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
+  ret = wait_mainloop_event(timeout_ms, [&state] {
+    state = pa_context_get_state(pulse_context_);
+    return (state == PA_CONTEXT_READY) || !PA_CONTEXT_IS_GOOD(state);
+  });
+  if (ret < 0) {
+    LOGE("wait pulseaudio context ready failed(%d)", ret);
+  } else if (state != PA_CONTEXT_READY) {
+    LOGE("pulseaudio context state(%d) error: %s", state,
+        pa_strerror(pa_context_errno(pulse_context_)));
+    ret = -EIO;
   }
+  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+
+  return ret;
+}
+
+int PulseCommonStream::prepare_pulse_env(uint32_t timeout_ms)
+{
+  std::lock_guard<std::mutex> lock(pulse_env_mutex_);
+  int ret = 0;
+
+  if (pulse_mainloop_ != nullptr && pulse_context_ != nullptr) {
+    pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
+    if (pa_context_get_state(pulse_context_) == PA_CONTEXT_READY) {
+      pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+      return 0;
+    }
+
+    LOGI("pulseaudio context is not ready, reconnect");
+    release_pulse_context();
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+  }
+
+  if (init_pulse_env() == nullptr)
+    return -EIO;
+
+  ret = check_context_ready(timeout_ms);
+  if (ret < 0) {
+    pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
+    release_pulse_context();
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+  }
+
+  return ret;
 }
 
 PulseCommonStream::PulseCommonStream(string filepath, std::shared_ptr<pa_sample_spec> sample_spec)
   : file_path(filepath), sample_spec(sample_spec)
 {
-  if (PulseCommonStream::pulse_context_ == nullptr) {
-    PulseCommonStream::init_pulse_env();
-    PulseCommonStream::check_context_ready();
-  }
+  if (PulseCommonStream::prepare_pulse_env(PULSE_WAIT_TIMEOUT_MS) < 0)
+    throw std::runtime_error("pulseaudio context is not ready");
 }
 
 PulseCommonStream::~PulseCommonStream()
 {
+  pa_stream_state_t stream_state = PA_STREAM_UNCONNECTED;
+
   LOGD("delete Stream handle %u", IAudioStream::get_handle(this));
-  switch (stream_state_) {
+  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
+  stream_state = stream_state_;
+  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+
+  switch (stream_state) {
+    case PA_STREAM_CREATING:
     case PA_STREAM_READY:
       stop_stream();
     case PA_STREAM_TERMINATED:
@@ -305,6 +403,13 @@ PulseCommonStream::~PulseCommonStream()
     default:
       break;
   }
+
+  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
+  if (stream_handle_) {
+    LOGE("stream state(%d) error, force release", stream_state_);
+    release_stream_handle();
+  }
+  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
 
   if (snd_file) {
     sf_close(snd_file);
@@ -370,6 +475,7 @@ uint32_t PulseCommonStream::audio_stream_open(const AudioStreamInfo & stream_inf
     stream->stream_volume = stream_info.volume;
   else {
     LOGE("Wrong volume");
+    delete stream;
     return stream_handle;
   }
 
@@ -377,8 +483,11 @@ uint32_t PulseCommonStream::audio_stream_open(const AudioStreamInfo & stream_inf
   stream->event_cb = event_callback;
   stream->pcm_mode = stream_info.pcm_mode;
 
-  if (stream_info.need_timestamp)
+  if (stream_info.need_timestamp) {
+    pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
     register_stream_timestamp_event(stream);
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+  }
 
   return IAudioStream::register_stream(stream);
 }
@@ -389,10 +498,14 @@ void PulseCommonStream::init_pulse_stream()
 
   pa_channel_map_init_extend(&channel_map, sample_spec->channels, PA_CHANNEL_MAP_DEFAULT);
 
-  stream_handle_ = pa_stream_new(PulseCommonStream::pulse_context_,
-      std::to_string(intptr_t(this)).c_str(), sample_spec.get(), &channel_map);
+  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
+  if (PulseCommonStream::pulse_context_ != nullptr) {
+    stream_handle_ = pa_stream_new(PulseCommonStream::pulse_context_,
+        std::to_string(intptr_t(this)).c_str(), sample_spec.get(), &channel_map);
+  }
   if (stream_handle_ == nullptr) {
     LOGE("create stream:%s", pa_strerror(pa_context_errno(PulseCommonStream::pulse_context_)));
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
     throw std::runtime_error("create pulseaudio stream return nullptr");
   }
 
@@ -402,80 +515,107 @@ void PulseCommonStream::init_pulse_stream()
       stream_handle_, PulseCommonStream::stream_underflow_callback, nullptr);
   pa_stream_set_overflow_callback(
       stream_handle_, PulseCommonStream::stream_overflow_callback, nullptr);
+  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
 }
 
 int PulseCommonStream::pause_stream(bool pause)
 {
+  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
   if (stream_state_ != PA_STREAM_READY) {
     LOGE("stream state(%d) error, pause fail", stream_state_);
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
     return -1;
   }
 
   pa_operation * op_pause = pa_stream_cork(stream_handle_, pause, nullptr, nullptr);
   if (op_pause)
     pa_operation_unref(op_pause);
+  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
 
   return 0;
 }
 
 int PulseCommonStream::mute_stream(bool mute)
 {
+  int ret = 0;
+
+  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
+  if (stream_state_ != PA_STREAM_READY) {
+    LOGE("stream state(%d) error, mute fail", stream_state_);
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+    return -EPERM;
+  }
+
   uint32_t stream_index = pa_stream_get_index(stream_handle_);
   pa_operation * op = pa_context_set_sink_input_mute(
       PulseCommonStream::pulse_context_, stream_index, mute, nullptr, nullptr);
   if (!op) {
     LOGE("failed to set stream(%p) to %s", static_cast<void *>(stream_handle_),
         mute ? "mute" : "unmute");
+    ret = -EIO;
+  } else {
     pa_operation_unref(op);
   }
+  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
 
-  return 0;
+  return ret;
 }
 
 int PulseCommonStream::stop_stream()
 {
+  int ret = 0;
+
+  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
   LOGD("stream state(%d)", stream_state_);
+
+  if (stream_state_ == PA_STREAM_CREATING)
+    wait_mainloop_event(
+        PULSE_WAIT_TIMEOUT_MS, [this] { return stream_state_ != PA_STREAM_CREATING; });
 
   if (stream_state_ == PA_STREAM_TERMINATED) {
     LOGI("stream state(%d) already in stop", stream_state_);
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
     return 0;
   }
 
   if (stream_state_ != PA_STREAM_READY || stream_state_ == PA_STREAM_FAILED) {
     LOGE("stream state(%d) error, Stop fail", stream_state_);
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
     return -EPERM;
   }
 
+  internal_stopstream();
+
+  ret = wait_mainloop_event(PULSE_WAIT_TIMEOUT_MS, [this] {
+    return (stream_state_ == PA_STREAM_TERMINATED) || (stream_state_ == PA_STREAM_FAILED);
+  });
+
+  LOGD("complete, stream_state_ = %d", stream_state_);
+  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+
+  return ret;
+}
+
+// must be called with the mainloop lock held
+void PulseCommonStream::internal_stopstream()
+{
+  if (disconnecting_)
+    return;
+
+  disconnecting_ = true;
   PulseCommonStream::deregister_stream_timestamp_event(this);
   repeat_count = 0;
 
   if (pa_stream_disconnect(stream_handle_) < 0) {
     LOGE("Disconnect Stream fail");
   }
-
-  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
-  while (stream_state_ != PA_STREAM_TERMINATED)
-    pa_threaded_mainloop_wait(PulseCommonStream::pulse_mainloop_);
-  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
-
-  LOGD("complete, stream_state_ = %d", stream_state_);
-  return 0;
 }
 
-void PulseCommonStream::internal_stopstream()
+// must be called with the mainloop lock held
+void PulseCommonStream::release_stream_handle()
 {
-  std::thread t(&PulseCommonStream::stop_stream, this);
-  t.detach();
-}
+  PulseCommonStream::deregister_stream_timestamp_event(this);
 
-int PulseCommonStream::close_stream()
-{
-  LOGD("stream state(%d), handle(%u)", stream_state_, IAudioStream::get_handle(this));
-
-  if ((stream_state_ == PA_STREAM_CREATING) || (stream_state_ == PA_STREAM_READY)) {
-    LOGE("stream state(%d) error, Close fail", stream_state_);
-    return -EPERM;
-  }
   if (stream_handle_) {
     pa_stream_set_state_callback(stream_handle_, nullptr, nullptr);
     pa_stream_set_underflow_callback(stream_handle_, nullptr, nullptr);
@@ -486,6 +626,20 @@ int PulseCommonStream::close_stream()
     pa_stream_unref(stream_handle_);
     stream_handle_ = nullptr;
   }
+}
+
+int PulseCommonStream::close_stream()
+{
+  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
+  LOGD("stream state(%d), handle(%u)", stream_state_, IAudioStream::get_handle(this));
+
+  if ((stream_state_ == PA_STREAM_CREATING) || (stream_state_ == PA_STREAM_READY)) {
+    LOGE("stream state(%d) error, Close fail", stream_state_);
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+    return -EPERM;
+  }
+  release_stream_handle();
+  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
 
   if (stream_handle_ == nullptr)
     return 0;
@@ -500,23 +654,21 @@ static void stream_drain_complete(pa_stream * stream, int success, void * userda
   LOGD("drain complete");
 
   if ((current_stream->repeat_count == -1) || (current_stream->repeat_count > 0)) {
-    std::thread t([current_stream, stream] {
-      if ((current_stream->repeat_count == -1) || (current_stream->repeat_count > 0)) {
-        size_t writable = 0;
+    size_t writable = 0;
+    pa_operation * op_trigger = nullptr;
 
-        LOGV("Repeat Count %d", current_stream->repeat_count);
-        sf_seek(current_stream->snd_file, 0, SEEK_SET);
-        if (current_stream->repeat_count > 0)
-          current_stream->repeat_count--;
-        pa_stream_get_time(stream, &current_stream->start_usec);
+    LOGV("Repeat Count %d", current_stream->repeat_count);
+    sf_seek(current_stream->snd_file, 0, SEEK_SET);
+    if (current_stream->repeat_count > 0)
+      current_stream->repeat_count--;
+    pa_stream_get_time(stream, &current_stream->start_usec);
 
-        pa_stream_set_write_callback(stream, PlaybackStream::stream_data_callback, current_stream);
-        writable = pa_stream_writable_size(stream);
-        PlaybackStream::stream_data_callback(stream, writable, current_stream);
-        pa_stream_trigger(stream, nullptr, nullptr);
-      }
-    });
-    t.detach();
+    pa_stream_set_write_callback(stream, PlaybackStream::stream_data_callback, current_stream);
+    writable = pa_stream_writable_size(stream);
+    PlaybackStream::stream_data_callback(stream, writable, current_stream);
+    op_trigger = pa_stream_trigger(stream, nullptr, nullptr);
+    if (op_trigger)
+      pa_operation_unref(op_trigger);
   } else {
     LOGI("EOS\n");
     uint32_t stream_handle = IAudioStream::get_handle(current_stream);
@@ -539,7 +691,9 @@ PlaybackStream::PlaybackStream(string filepath, std::shared_ptr<pa_sample_spec> 
   init_pulse_stream();
 
   if (!file_path.empty()) {
+    pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
     pa_stream_set_write_callback(get_stream_handle(), PlaybackStream::stream_data_callback, this);
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
   }
 }
 
@@ -552,9 +706,11 @@ int PlaybackStream::start_stream()
 
   LOGD("enter");
 
+  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
   if (get_stream_handle() == nullptr || get_stream_state() == PA_STREAM_READY) {
     LOGE("stream handle(%p) state(%d) error, start fail", static_cast<void *>(get_stream_handle()),
         get_stream_state());
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
     return -EPERM;
   }
 
@@ -572,8 +728,10 @@ int PlaybackStream::start_stream()
           get_stream_handle(), nullptr, &buffer_attr, flags, &volume, nullptr)) {
     LOGE("pa_stream_connect_playback() failed: %s",
         pa_strerror(pa_context_errno(PulseCommonStream::pulse_context_)));
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
     return -EIO;
   }
+  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
 
   return 0;
 }
@@ -647,11 +805,13 @@ int PlaybackStream::write_data(const void * buf, size_t length)
   size_t bytes_written;
   int bytes_total_written = 0;
 
+  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
   if (get_stream_state() == PA_STREAM_READY) {
     size_t remaining = length;
     while (remaining > 0) {
       bytes_written = remaining;
       if (pa_stream_begin_write(pulse_stream, &pulse_buf, &bytes_written) < 0) {
+        pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
         return -EIO;
       }
       if (bytes_written > 0) {
@@ -664,6 +824,7 @@ int PlaybackStream::write_data(const void * buf, size_t length)
       }
     }
   }
+  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
   return bytes_total_written;
 }
 
@@ -683,6 +844,7 @@ void PlaybackStream::stream_data_callback(pa_stream * stream, size_t length, voi
     if ((pa_stream_begin_write(stream, &buf_pulse, &bytes_written)) < 0) {
       LOGE("pa_stream_begin_write failed(%s)", pa_strerror(pa_context_errno(pulse_context_)));
       current_stream->internal_stopstream();
+      return;
     }
 
     bytes_read = current_stream->sndfile_transfer_data(buf_pulse, (sf_count_t)bytes_written);
@@ -700,8 +862,9 @@ void PlaybackStream::stream_data_callback(pa_stream * stream, size_t length, voi
       pa_stream_set_write_callback(stream, nullptr, nullptr);
       if (!(o = pa_stream_drain(stream, stream_drain_complete, current_stream))) {
         LOGE("pa_stream_drain failed(%s)", pa_strerror(pa_context_errno(pulse_context_)));
+      } else {
+        pa_operation_unref(o);
       }
-      pa_operation_unref(o);
       break;
     }
 
@@ -727,11 +890,14 @@ CaptureStream::CaptureStream(string filepath, std::shared_ptr<pa_sample_spec> sa
 
   init_pulse_stream();
 
+  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
   pa_stream_set_read_callback(get_stream_handle(), CaptureStream::stream_data_callback, this);
+  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
 }
 
 int CaptureStream::start_stream()
 {
+  int ret = 0;
   pa_buffer_attr buffer_attr;
   pa_stream_flags_t flags = PA_STREAM_NOFLAGS;
   pa_cvolume volume;
@@ -739,9 +905,11 @@ int CaptureStream::start_stream()
 
   LOGD("enter");
 
+  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
   if (stream == nullptr || get_stream_state() != PA_STREAM_UNCONNECTED) {
     LOGE("stream handle(%p) state(%d) error, start fail", static_cast<void *>(stream),
         get_stream_state());
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
     return -EPERM;
   }
 
@@ -758,17 +926,24 @@ int CaptureStream::start_stream()
   if (pa_stream_connect_record(stream, nullptr, &buffer_attr, flags)) {
     LOGE("pa_stream_connect_record() failed: %s",
         pa_strerror(pa_context_errno(PulseCommonStream::pulse_context_)));
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
     return -EIO;
   }
 
-  pa_threaded_mainloop_lock(PulseCommonStream::pulse_mainloop_);
-  while (get_stream_state() != PA_STREAM_READY)
-    pa_threaded_mainloop_wait(PulseCommonStream::pulse_mainloop_);
-  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+  ret = wait_mainloop_event(
+      PULSE_WAIT_TIMEOUT_MS, [this] { return get_stream_state() != PA_STREAM_CREATING; });
+  if (ret < 0 || get_stream_state() != PA_STREAM_READY) {
+    LOGE("wait stream ready failed(%d), state(%d)", ret, get_stream_state());
+    pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
+    return ret < 0 ? ret : -EIO;
+  }
 
   uint32_t stream_index = pa_stream_get_index(stream);
-  pa_context_set_source_output_volume(
+  pa_operation * op = pa_context_set_source_output_volume(
       PulseCommonStream::pulse_context_, stream_index, &volume, nullptr, nullptr);
+  if (op)
+    pa_operation_unref(op);
+  pa_threaded_mainloop_unlock(PulseCommonStream::pulse_mainloop_);
 
   return 0;
 }
@@ -841,6 +1016,7 @@ void CaptureStream::stream_data_callback(pa_stream * stream, size_t length, void
       LOGE("pa_stream_peek() failed(%s)",
           pa_strerror(pa_context_errno(PulseCommonStream::pulse_context_)));
       current_stream->internal_stopstream();
+      return;
     }
 
     assert(length > 0);

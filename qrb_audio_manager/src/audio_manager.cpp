@@ -123,12 +123,14 @@ static bool audio_common_stream_cb(const void * const payload,
 
 AudioManager * AudioManager::get_instance()
 {
-  if (instance_ == nullptr) {
+  static std::once_flag init_flag;
+
+  std::call_once(init_flag, [] {
     instance_ = new AudioManager();
     instance_->load_buildin_sounds(BUILDIN_SOUNDS_PATH);
     qrb::audio_common_lib::detect_audio_backend();
     Stream::register_callback(DOMAIN_ID_AUDIO_COMMON, audio_common_stream_cb, false);
-  }
+  });
   return instance_;
 }
 
@@ -160,8 +162,11 @@ uint32_t AudioManager::create_playback_stream(std::string source,
     std::string subs_name)
 {
   auto stream_handle = generate_key();
-  while (streams_.find(stream_handle) != streams_.end()) {
-    stream_handle = generate_key();
+  {
+    std::lock_guard<std::mutex> lock(streams_mutex_);
+    while (streams_.find(stream_handle) != streams_.end()) {
+      stream_handle = generate_key();
+    }
   }
 
   auto it = buildin_sounds_.find(source);
@@ -176,7 +181,10 @@ uint32_t AudioManager::create_playback_stream(std::string source,
     throw std::runtime_error("create playback stream failed");
   }
 
-  streams_[stream_handle] = stream_ptr;
+  {
+    std::lock_guard<std::mutex> lock(streams_mutex_);
+    streams_[stream_handle] = stream_ptr;
+  }
 
   AM_LOGI(LOG_TAG, "create playback stream, handle 0x"
                        << (std::ostringstream() << std::hex << stream_handle).str() << " success");
@@ -203,8 +211,11 @@ uint32_t AudioManager::create_record_stream(uint32_t sample_rate,
     std::string pub_name)
 {
   auto stream_handle = generate_key();
-  while (streams_.find(stream_handle) != streams_.end()) {
-    stream_handle = generate_key();
+  {
+    std::lock_guard<std::mutex> lock(streams_mutex_);
+    while (streams_.find(stream_handle) != streams_.end()) {
+      stream_handle = generate_key();
+    }
   }
 
   std::shared_ptr<Stream> stream_ptr = std::make_shared<RecordStream>(stream_handle, sample_rate,
@@ -215,7 +226,10 @@ uint32_t AudioManager::create_record_stream(uint32_t sample_rate,
     throw std::runtime_error("create record stream failed");
   }
 
-  streams_[stream_handle] = stream_ptr;
+  {
+    std::lock_guard<std::mutex> lock(streams_mutex_);
+    streams_[stream_handle] = stream_ptr;
+  }
 
   AM_LOGI(LOG_TAG, "create record stream, handle 0x" +
                        (std::ostringstream() << std::hex << stream_handle).str() + " success");
@@ -235,6 +249,9 @@ bool AudioManager::start_stream(uint32_t stream_handle)
   }
 
   if (!ret) {
+    if (stream)
+      stream->force_close();
+    std::lock_guard<std::mutex> lock(streams_mutex_);
     streams_.erase(stream_handle);
     AM_LOGE(LOG_TAG,
         "erase stream, handle 0x" << (std::ostringstream() << std::hex << stream_handle).str());
@@ -254,7 +271,7 @@ bool AudioManager::stop_stream(uint32_t stream_handle)
     ret = stream->stop();
 
     try {
-      if (!stream->get_domain_async_mode(DOMAIN_ID_AUDIO_COMMON))
+      if (ret && !stream->get_domain_async_mode(DOMAIN_ID_AUDIO_COMMON))
         on_task_completed(DOMAIN_ID_AUDIO_COMMON, stream_handle,
             stream->get_domain_handle(DOMAIN_ID_AUDIO_COMMON),
             audio_stream_cmd_name[StreamCommand::STOP], ret);
@@ -263,6 +280,8 @@ bool AudioManager::stop_stream(uint32_t stream_handle)
     }
 
     if (!ret) {
+      stream->force_close();
+      std::lock_guard<std::mutex> lock(streams_mutex_);
       streams_.erase(stream_handle);
       AM_LOGE(LOG_TAG,
           "erase stream, handle 0x" << (std::ostringstream() << std::hex << stream_handle).str());
@@ -283,6 +302,7 @@ bool AudioManager::release_stream(uint32_t stream_handle)
     ret = stream->close();
   }
 
+  std::lock_guard<std::mutex> lock(streams_mutex_);
   streams_.erase(stream_handle);
 
   return ret;
@@ -306,6 +326,7 @@ bool AudioManager::mute_stream(uint32_t stream_handle, bool mute)
 
 std::shared_ptr<Stream> AudioManager::find_stream(uint32_t stream_handle)
 {
+  std::lock_guard<std::mutex> lock(streams_mutex_);
   auto stream = streams_.find(stream_handle);
   auto stream_handle_str = (std::ostringstream() << std::hex << stream_handle).str();
 
@@ -378,6 +399,7 @@ void AudioManager::on_task_completed(int domain,
                              << ", stream_handle 0x" << stream_handle_str
                              << ", audio_domain_handle 0x" << audio_domain_handle_str);
 
+  std::lock_guard<std::mutex> lock(instance_->streams_mutex_);
   switch (domain) {
     case DOMAIN_ID_AUDIO_COMMON:
       if (audio_stream_cmd_name[StreamCommand::OPEN] == cmd) {
@@ -413,8 +435,18 @@ void AudioManager::on_task_completed(int domain,
       }
 
       if (!result) {
-        instance_->streams_.erase(stream_handle);
-        AM_LOGE(LOG_TAG, "erase stream, handle 0x" << stream_handle_str);
+        if (!stream) {
+          AM_LOGE(LOG_TAG, "invalid audio common handle 0x" << audio_domain_handle_str);
+          return;
+        }
+
+        // called in the audio backend thread, the stream is released in the worker thread
+        struct as_message msg;
+        msg.stream_handle = stream_handle;
+        msg.command = StreamCommand::STOP;
+
+        AM_LOGE(LOG_TAG, "stream aborted, handle 0x" << stream_handle_str);
+        instance_->queue_.push(msg);
         return;
       }
 
@@ -447,6 +479,12 @@ void AudioManager::on_task_completed(int domain,
 const std::map<std::string, std::string> & AudioManager::get_buildin_sounds()
 {
   return buildin_sounds_;
+}
+
+void AudioManager::clean()
+{
+  std::lock_guard<std::mutex> lock(streams_mutex_);
+  streams_.clear();
 }
 
 void AudioManager::load_buildin_sounds(const std::string & path)

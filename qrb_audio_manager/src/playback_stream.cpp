@@ -44,6 +44,7 @@ PlaybackStream::PlaybackStream(uint32_t stream_handle,
 
 bool PlaybackStream::set_mute(bool mute)
 {
+  std::lock_guard<std::mutex> lock(mutex_);
   bool ret = false;
   bool tmp_mute = stream_configs_.mute;
   auto domain_cb = get_domain_cb(DOMAIN_ID_AUDIO_COMMON);

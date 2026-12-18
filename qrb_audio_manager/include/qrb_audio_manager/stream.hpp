@@ -8,6 +8,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <mutex>
 
 #include "qrb_audio_manager/am_log.hpp"
 
@@ -90,6 +91,8 @@ public:
   virtual bool start();
   virtual bool stop();
   virtual bool close();
+  // release the audio common stream in any state, the stream can't be used after it
+  virtual bool force_close();
   const StreamConfigs & get_stream_configs() { return stream_configs_; };
   bool get_domain_async_mode(uint8_t domain_id);
   uint32_t get_domain_handle(uint8_t domain_id);
@@ -106,6 +109,7 @@ protected:
       uint8_t sample_format,
       std::string coding_format);
   StreamConfigs stream_configs_;
+  std::mutex mutex_;
   std::function<bool(const void * const, StreamCommand, uint32_t &)> get_domain_cb(
       uint8_t domain_id);
 
