@@ -52,6 +52,13 @@ StreamState Stream::get_state()
   return stream_configs_.state;
 }
 
+void Stream::set_file_mode(uint32_t fragment_ms)
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  stream_configs_.file_mode = true;
+  stream_configs_.fragment_ms = fragment_ms;
+}
+
 bool Stream::open()
 {
   std::lock_guard<std::mutex> lock(mutex_);

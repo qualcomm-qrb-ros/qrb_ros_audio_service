@@ -57,6 +57,8 @@ struct AudioStreamInfo
   uint32_t fragment_ms = 0;
   uint32_t buffer_ms = 0;
   float gain = 0;
+  // the file of file_path is read or written without the audio device, see audio_stream_get_info()
+  bool file_mode = false;
 };
 
 using stream_event_callback_func = std::function<void(StreamEvent, StreamEventData, void *)>;
@@ -85,6 +87,8 @@ int audio_stream_write(uint32_t stream_handle, const void * buf, size_t length);
 // play the written data of the pcm mode playback stream even if it isn't prebuffered,
 // StreamDrained is sent when it's played, only the pulse backend supports it
 int audio_stream_drain(uint32_t stream_handle);
+// only the file mode streams support it, the format of the file is filled for the playback streams
+int audio_stream_get_info(uint32_t stream_handle, AudioStreamInfo & stream_info);
 
 }  // namespace audio_common_lib
 }  // namespace qrb

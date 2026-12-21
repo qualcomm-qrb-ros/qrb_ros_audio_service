@@ -67,6 +67,7 @@ static bool audio_common_stream_cb(const void * const payload,
       info.fragment_ms = configs->fragment_ms;
       info.buffer_ms = configs->buffer_ms;
       info.gain = configs->gain;
+      info.file_mode = configs->file_mode;
 
       if (configs->type == StreamType::PLAYBACK) {
         info.type = qrb::audio_common_lib::StreamType::Playback;
@@ -325,6 +326,67 @@ uint32_t AudioManager::create_record_stream(uint32_t sample_rate,
   return stream_handle;
 }
 
+uint32_t AudioManager::create_file_playback_stream(std::string source,
+    int8_t repeat,
+    uint32_t fragment_ms,
+    StreamListener listener,
+    uint32_t & sample_rate,
+    uint8_t & channels,
+    uint8_t & sample_format)
+{
+  auto it = buildin_sounds_.find(source);
+  if (it != buildin_sounds_.end())
+    source = it->second;
+
+  // the one touch playback is handled by the user, the stream is stopped by the user after EOS
+  std::shared_ptr<Stream> stream_ptr;
+  auto stream_handle = add_stream([&](uint32_t handle) {
+    stream_ptr = std::make_shared<PlaybackStream>(
+        handle, source, 0, 0, 0, "", 0, "normal", repeat, "", "", 0, listener);
+    stream_ptr->set_file_mode(fragment_ms);
+    return stream_ptr;
+  });
+  if (stream_handle == 0)
+    throw std::runtime_error("create file playback stream failed");
+
+  qrb::audio_common_lib::AudioStreamInfo info;
+  if (qrb::audio_common_lib::audio_stream_get_info(
+          stream_ptr->get_domain_handle(DOMAIN_ID_AUDIO_COMMON), info) != 0) {
+    release_stream(stream_handle);
+    throw std::runtime_error("get the format of " + source + " failed");
+  }
+  sample_rate = info.rate;
+  channels = info.channels;
+  sample_format = info.format;
+
+  AM_LOGI(LOG_TAG, "create file playback stream, handle 0x"
+                       << (std::ostringstream() << std::hex << stream_handle).str() << ", source "
+                       << source << " success");
+
+  return stream_handle;
+}
+
+uint32_t AudioManager::create_file_record_stream(std::string source,
+    uint32_t sample_rate,
+    uint8_t channels,
+    uint8_t sample_format)
+{
+  auto stream_handle = add_stream([&](uint32_t handle) {
+    std::shared_ptr<Stream> stream_ptr = std::make_shared<RecordStream>(handle, sample_rate,
+        channels, sample_format, "wav", source, false, "", "", 0, 0, StreamListener());
+    stream_ptr->set_file_mode(0);
+    return stream_ptr;
+  });
+  if (stream_handle == 0)
+    throw std::runtime_error("create file record stream failed");
+
+  AM_LOGI(LOG_TAG, "create file record stream, handle 0x"
+                       << (std::ostringstream() << std::hex << stream_handle).str() << ", source "
+                       << source << " success");
+
+  return stream_handle;
+}
+
 bool AudioManager::start_stream(uint32_t stream_handle)
 {
   auto ret = false;
@@ -461,6 +523,25 @@ std::shared_ptr<Stream> AudioManager::find_stream(uint32_t stream_handle)
   }
 
   return nullptr;
+}
+
+uint32_t AudioManager::add_stream(std::function<std::shared_ptr<Stream>(uint32_t)> make_stream)
+{
+  auto stream_handle = generate_key();
+  {
+    std::lock_guard<std::mutex> lock(streams_mutex_);
+    while (streams_.find(stream_handle) != streams_.end()) {
+      stream_handle = generate_key();
+    }
+  }
+
+  auto stream = make_stream(stream_handle);
+  if (!stream->open())
+    return 0;
+
+  std::lock_guard<std::mutex> lock(streams_mutex_);
+  streams_[stream_handle] = stream;
+  return stream_handle;
 }
 
 uint32_t AudioManager::generate_key()

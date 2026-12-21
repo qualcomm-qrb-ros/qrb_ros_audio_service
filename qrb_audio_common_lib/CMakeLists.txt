@@ -15,6 +15,8 @@ add_library(${PROJECT_NAME} SHARED
   src/alsa_stream.cpp
   src/pulse_stream.cpp
   src/audio_common_wrapper.cpp
+  src/audio_file.cpp
+  src/file_stream.cpp
 )
 
 target_include_directories(${PROJECT_NAME}

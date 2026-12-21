@@ -103,6 +103,8 @@ struct StreamConfigs
   uint32_t buffer_ms{0};
   float gain{0};
   StreamListener listener;
+  // the file of source is read or written without the audio device
+  bool file_mode{false};
 };
 
 struct DomainConfigs
@@ -128,6 +130,8 @@ public:
   virtual bool force_close();
   const StreamConfigs & get_stream_configs() { return stream_configs_; };
   StreamState get_state();
+  // the stream uses the file without the audio device, call it before open()
+  void set_file_mode(uint32_t fragment_ms);
   bool get_domain_async_mode(uint8_t domain_id);
   uint32_t get_domain_handle(uint8_t domain_id);
   void set_domain_handle(uint8_t domain_id, uint32_t handle);

@@ -63,8 +63,10 @@ AudioPlaybackNode::AudioPlaybackNode(const rclcpp::NodeOptions & options)
   this->declare_parameter<int>("buffer_ms", 300);
   this->declare_parameter<int>("idle_timeout_ms", 1000);
   this->declare_parameter<int>("volume", 80);
+  // the audio service routes its playback streams to the node, read by audio_service.launch.py
+  this->declare_parameter<bool>("auto_route", false);
 
-  add_read_only_parameters({"buffer_ms", "idle_timeout_ms"});
+  add_read_only_parameters({"buffer_ms", "idle_timeout_ms", "auto_route"});
 
   // the audio frames are written in the own callback group, the lifecycle services aren't blocked
   callback_group_ = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);

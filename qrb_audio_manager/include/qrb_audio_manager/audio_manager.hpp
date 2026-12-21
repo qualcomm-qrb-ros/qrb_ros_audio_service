@@ -63,6 +63,21 @@ public:
       uint32_t fragment_ms,
       float gain,
       StreamListener listener) = 0;
+  // the stream reads the file or the build in sound without the audio device, the data is sent
+  // by listener.on_data every fragment_ms in real time, StreamEventType::EOS is sent when the file
+  // is played. the format of the file is filled, sample_format is the bits of a sample
+  virtual uint32_t create_file_playback_stream(std::string source,
+      int8_t repeat,
+      uint32_t fragment_ms,
+      StreamListener listener,
+      uint32_t & sample_rate,
+      uint8_t & channels,
+      uint8_t & sample_format) = 0;
+  // the stream writes the data of write_stream() to the wav file without the audio device
+  virtual uint32_t create_file_record_stream(std::string source,
+      uint32_t sample_rate,
+      uint8_t channels,
+      uint8_t sample_format) = 0;
   virtual bool start_stream(uint32_t stream_handle) = 0;
   virtual bool stop_stream(uint32_t stream_handle) = 0;
   virtual bool release_stream(uint32_t stream_handle) = 0;
@@ -141,6 +156,17 @@ public:
       uint32_t fragment_ms,
       float gain,
       StreamListener listener) override;
+  uint32_t create_file_playback_stream(std::string source,
+      int8_t repeat,
+      uint32_t fragment_ms,
+      StreamListener listener,
+      uint32_t & sample_rate,
+      uint8_t & channels,
+      uint8_t & sample_format) override;
+  uint32_t create_file_record_stream(std::string source,
+      uint32_t sample_rate,
+      uint8_t channels,
+      uint8_t sample_format) override;
   bool start_stream(uint32_t stream_handle) override;
   bool stop_stream(uint32_t stream_handle) override;
   bool release_stream(uint32_t stream_handle) override;
@@ -179,6 +205,8 @@ private:
   std::thread worker_;
   std::shared_ptr<Stream> find_stream(uint32_t stream_handle);
   uint32_t generate_key();
+  // open the stream and add it, return 0 on failure
+  uint32_t add_stream(std::function<std::shared_ptr<Stream>(uint32_t)> make_stream);
   void worker_thread(MessageQueue & queue);
   void load_buildin_sounds(const std::string & path);
 };

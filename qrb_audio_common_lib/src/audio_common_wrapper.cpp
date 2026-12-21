@@ -10,6 +10,7 @@
 
 #include "qrb_audio_common_lib/alsa_stream.hpp"
 #include "qrb_audio_common_lib/audio_stream.hpp"
+#include "qrb_audio_common_lib/file_stream.hpp"
 #include "qrb_audio_common_lib/pulse_stream.hpp"
 
 namespace qrb
@@ -96,6 +97,9 @@ bool audio_device_exists(StreamType type, const std::string & name)
 uint32_t audio_stream_open(const AudioStreamInfo & stream_info,
     stream_event_callback_func event_callback)
 {
+  if (stream_info.file_mode)
+    return FileStream::audio_stream_open(stream_info, event_callback);
+
   if (g_backend == AudioBackend::ALSA) {
     AudioStreamInfo info = stream_info;
     if (info.device.empty()) {
@@ -211,6 +215,20 @@ int audio_stream_drain(uint32_t stream_handle)
     return -EIO;
   }
   return stream->drain_stream();
+}
+
+int audio_stream_get_info(uint32_t stream_handle, AudioStreamInfo & stream_info)
+{
+  if (stream_handle == 0) {
+    LOGE("audio_stream_get_info: Invalid stream_handle");
+    return -EIO;
+  }
+  IAudioStream * stream = IAudioStream::get_stream(stream_handle);
+  if (!stream) {
+    LOGE("audio_stream_get_info: Invalid stream");
+    return -EIO;
+  }
+  return stream->get_stream_info(stream_info);
 }
 
 }  // namespace audio_common_lib
