@@ -8,6 +8,10 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
 
 #include "qrb_audio_manager/am_log.hpp"
 
@@ -48,7 +52,31 @@ enum class StreamCommand
   STOP,
   CLOSE,
   MUTE,
-  EOS
+  EOS,
+  VOLUME
+};
+
+enum class StreamEventType
+{
+  START = 0,
+  STOP,
+  EOS,
+  ABORT,
+  UNDERFLOW,
+  OVERFLOW
+};
+
+using stream_data_cb_t =
+    std::function<void(uint32_t, std::shared_ptr<std::vector<uint8_t>>, uint64_t)>;
+
+using stream_event_cb_t = std::function<void(uint32_t, StreamEventType)>;
+
+// The callbacks are called in the audio backend thread,
+// don't call the stream APIs of AudioManager in the callbacks directly
+struct StreamListener
+{
+  stream_data_cb_t on_data{nullptr};
+  stream_event_cb_t on_event{nullptr};
 };
 
 struct StreamConfigs
@@ -69,6 +97,11 @@ struct StreamConfigs
   bool pub_pcm{false};
   std::string pub_name;
   std::string subs_name;
+  std::string device;
+  uint32_t fragment_ms{0};
+  uint32_t buffer_ms{0};
+  float gain{0};
+  StreamListener listener;
 };
 
 struct DomainConfigs
@@ -90,6 +123,8 @@ public:
   virtual bool start();
   virtual bool stop();
   virtual bool close();
+  // release the audio common stream in any state, the stream can't be used after it
+  virtual bool force_close();
   const StreamConfigs & get_stream_configs() { return stream_configs_; };
   bool get_domain_async_mode(uint8_t domain_id);
   uint32_t get_domain_handle(uint8_t domain_id);
@@ -106,6 +141,7 @@ protected:
       uint8_t sample_format,
       std::string coding_format);
   StreamConfigs stream_configs_;
+  std::mutex mutex_;
   std::function<bool(const void * const, StreamCommand, uint32_t &)> get_domain_cb(
       uint8_t domain_id);
 
@@ -124,7 +160,11 @@ public:
       std::string coding_format,
       std::string source,
       bool pub_pcm,
-      std::string pub_name);
+      std::string pub_name,
+      std::string device,
+      uint32_t fragment_ms,
+      float gain,
+      StreamListener listener);
 };
 
 class PlaybackStream : public Stream
@@ -139,8 +179,12 @@ public:
       uint8_t volume,
       std::string play_mode,
       int8_t repeat,
-      std::string subs_name);
+      std::string subs_name,
+      std::string device,
+      uint32_t buffer_ms,
+      StreamListener listener);
   bool set_mute(bool mute);
+  bool set_volume(uint8_t volume);
 };
 
 }  // namespace audio_manager

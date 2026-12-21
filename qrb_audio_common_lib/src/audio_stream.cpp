@@ -32,6 +32,12 @@ int IAudioStream::write_data(const void * buf, size_t size)
   return -ENOTSUP;
 }
 
+int IAudioStream::set_stream_volume(uint8_t volume)
+{
+  (void)volume;
+  return -ENOTSUP;
+}
+
 uint32_t IAudioStream::register_stream(IAudioStream * stream)
 {
   std::lock_guard<std::mutex> lock(registry_mutex_);

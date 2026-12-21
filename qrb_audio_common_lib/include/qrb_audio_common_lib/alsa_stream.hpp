@@ -50,6 +50,7 @@ public:
   static uint32_t audio_stream_open(const AudioStreamInfo & info,
       stream_event_callback_func event_cb);
   static bool detect_alsa_available(std::string & playback_device, std::string & capture_device);
+  static bool audio_device_exists(StreamType type, const std::string & name);
 
 protected:
   AlsaCommonStream(const AudioStreamInfo & info, stream_event_callback_func cb);
@@ -75,6 +76,7 @@ public:
   ~AlsaPlaybackStream() override;
   int start_stream() override;
   int write_data(const void * buf, size_t size) override;
+  int set_stream_volume(uint8_t volume) override;
 
 private:
   void file_playback_thread();

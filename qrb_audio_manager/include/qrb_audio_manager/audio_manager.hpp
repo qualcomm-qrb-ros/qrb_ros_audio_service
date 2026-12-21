@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -32,6 +33,18 @@ public:
       std::string play_mode,
       int8_t repeat,
       std::string subs_name) = 0;
+  virtual uint32_t create_playback_stream(std::string source,
+      uint32_t sample_rate,
+      uint8_t channels,
+      uint8_t sample_format,
+      std::string coding_format,
+      uint8_t volume,
+      std::string play_mode,
+      int8_t repeat,
+      std::string subs_name,
+      std::string device,
+      uint32_t buffer_ms,
+      StreamListener listener) = 0;
   virtual uint32_t create_record_stream(uint32_t sample_rate,
       uint8_t channels,
       uint8_t sample_format,
@@ -39,10 +52,23 @@ public:
       std::string source,
       bool pub_pcm,
       std::string pub_name) = 0;
+  virtual uint32_t create_record_stream(uint32_t sample_rate,
+      uint8_t channels,
+      uint8_t sample_format,
+      std::string coding_format,
+      std::string source,
+      bool pub_pcm,
+      std::string pub_name,
+      std::string device,
+      uint32_t fragment_ms,
+      float gain,
+      StreamListener listener) = 0;
   virtual bool start_stream(uint32_t stream_handle) = 0;
   virtual bool stop_stream(uint32_t stream_handle) = 0;
   virtual bool release_stream(uint32_t stream_handle) = 0;
+  virtual bool release_streams(const std::vector<uint32_t> & stream_handles) = 0;
   virtual bool mute_stream(uint32_t stream_handle, bool mute) = 0;
+  virtual bool set_stream_volume(uint32_t stream_handle, uint8_t volume) = 0;
   virtual bool write_stream(uint32_t stream_handle, const void * data, size_t size) = 0;
   virtual const std::map<std::string, std::string> & get_buildin_sounds() = 0;
   virtual void clean() = 0;
@@ -69,9 +95,6 @@ extern std::map<std::string, AudioManagerCommand> audio_manager_cmd_name;
 
 extern std::map<std::string, AudioManagerPlayMode> audio_manager_play_mode;
 
-using stream_data_cb_t =
-    std::function<void(uint32_t, std::shared_ptr<std::vector<uint8_t>>, uint64_t)>;
-
 class AudioManager : public IAudioManager
 {
 public:
@@ -85,6 +108,18 @@ public:
       std::string play_mode,
       int8_t repeat,
       std::string subs_name) override;
+  uint32_t create_playback_stream(std::string source,
+      uint32_t sample_rate,
+      uint8_t channels,
+      uint8_t sample_format,
+      std::string coding_format,
+      uint8_t volume,
+      std::string play_mode,
+      int8_t repeat,
+      std::string subs_name,
+      std::string device,
+      uint32_t buffer_ms,
+      StreamListener listener) override;
   uint32_t create_record_stream(uint32_t sample_rate,
       uint8_t channels,
       uint8_t sample_format,
@@ -92,10 +127,23 @@ public:
       std::string source,
       bool pub_pcm,
       std::string pub_name) override;
+  uint32_t create_record_stream(uint32_t sample_rate,
+      uint8_t channels,
+      uint8_t sample_format,
+      std::string coding_format,
+      std::string source,
+      bool pub_pcm,
+      std::string pub_name,
+      std::string device,
+      uint32_t fragment_ms,
+      float gain,
+      StreamListener listener) override;
   bool start_stream(uint32_t stream_handle) override;
   bool stop_stream(uint32_t stream_handle) override;
   bool release_stream(uint32_t stream_handle) override;
+  bool release_streams(const std::vector<uint32_t> & stream_handles) override;
   bool mute_stream(uint32_t stream_handle, bool mute) override;
+  bool set_stream_volume(uint32_t stream_handle, uint8_t volume) override;
   bool write_stream(uint32_t stream_handle, const void * data, size_t size) override;
   const std::map<std::string, std::string> & get_buildin_sounds() override;
   static void set_stream_data_callback(stream_data_cb_t cb);
@@ -104,7 +152,7 @@ public:
       uint32_t audio_domain_handle,
       std::string cmd,
       bool result);
-  void clean() { streams_.clear(); };
+  void clean() override;
 
 private:
   AudioManager() : worker_([this] { this->worker_thread(std::ref(queue_)); }) {}
@@ -117,6 +165,7 @@ private:
   static AudioManager * instance_;
   static stream_data_cb_t stream_data_cb_;
   std::unordered_map<uint32_t, std::shared_ptr<Stream>> streams_{};
+  std::mutex streams_mutex_;
   std::map<std::string, std::string> buildin_sounds_{};
   MessageQueue queue_;
   std::thread worker_;

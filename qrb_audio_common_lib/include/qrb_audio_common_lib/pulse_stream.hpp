@@ -4,8 +4,10 @@
 #ifndef QRB_AUDIO_COMMON_LIB__PULSE_STREAM_HPP_
 #define QRB_AUDIO_COMMON_LIB__PULSE_STREAM_HPP_
 
+#include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 #include <thread>
@@ -30,10 +32,14 @@ class PulseCommonStream : public IAudioStream
 private:
   pa_stream_state_t stream_state_ = PA_STREAM_UNCONNECTED;
   pa_stream * stream_handle_ = nullptr;
+  bool disconnecting_ = false;
   static pa_context_state_t pulse_context_state_;
+  static std::mutex pulse_env_mutex_;
 
   static pa_threaded_mainloop * init_pulse_env();
+  static void release_pulse_context();
   static void clean_pulse_mainloop();
+  void release_stream_handle();
 
 protected:
   static pa_threaded_mainloop * pulse_mainloop_;
@@ -56,7 +62,20 @@ protected:
   static void pulse_stream_state_callback(pa_stream * stream, void * userdata);
   static void stream_underflow_callback(pa_stream * stream, void * userdata);
   static void stream_overflow_callback(pa_stream * stream, void * userdata);
-  static void check_context_ready();
+  static void pulse_sink_info_callback(pa_context * context,
+      const pa_sink_info * info,
+      int eol,
+      void * userdata);
+  static void pulse_source_info_callback(pa_context * context,
+      const pa_source_info * info,
+      int eol,
+      void * userdata);
+  static void wait_timeout_callback(pa_mainloop_api * m,
+      pa_time_event * e,
+      const struct timeval * t,
+      void * userdata);
+  static int wait_mainloop_event(uint32_t timeout_ms, std::function<bool()> condition);
+  static int check_context_ready(uint32_t timeout_ms);
 
 public:
   std::shared_ptr<pa_sample_spec> sample_spec;
@@ -66,9 +85,16 @@ public:
   std::string file_path;
   SNDFILE * snd_file = nullptr;
 
+  std::string device;
+  uint32_t fragment_ms = 0;
+  uint32_t buffer_ms = 0;
+  float gain = 0;
+
   virtual ~PulseCommonStream();
   static uint32_t audio_stream_open(const AudioStreamInfo & stream_info,
       stream_event_callback_func event_callback);
+  static int prepare_pulse_env(uint32_t timeout_ms);
+  static bool audio_device_exists(StreamType type, const std::string & name);
 
   virtual int start_stream() = 0;
   int pause_stream(bool pause) override;
@@ -91,6 +117,7 @@ public:
   virtual int sndfile_open();
   int start_stream() override;
   int write_data(const void * buf, size_t size) override;
+  int set_stream_volume(uint8_t volume) override;
   static void stream_data_callback(pa_stream * stream, size_t length, void * userdata);
   size_t sndfile_transfer_data(void * data, size_t length);
 };

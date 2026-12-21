@@ -2,7 +2,7 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>qrb_ros_audio_service</name>
-  <version>2.0.3</version>
+  <version>2.0.4</version>
   <description>QRB ROS Audio Service</description>
   <maintainer email="yuchpan@qti.qualcomm.com">Yuchao Pan</maintainer>
   <license>BSD-3-Clause-Clear</license>
@@ -11,12 +11,20 @@
 
   <depend>rclcpp</depend>
   <depend>rclcpp_components</depend>
-  <depend>qrb_ros_audio_service_msgs</depend>
+  <depend>rclcpp_lifecycle</depend>
+  <depend>lifecycle_msgs</depend>
+  <depend>diagnostic_updater</depend>
+  <depend>diagnostic_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend version_gte="3.0.0">qrb_ros_audio_service_msgs</depend>
   <depend>qrb_audio_manager</depend>
   <depend>qrb_audio_common_lib</depend>
+  <depend>libsndfile1-dev</depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
+
+  <exec_depend>rclpy</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

@@ -30,12 +30,17 @@ enum class StreamEvent
   StreamTimestamp,
   StreamData,
   StreamEos,
+  StreamUnderflow,
+  StreamOverflow,
 };
 
 struct StreamEventData
 {
   std::shared_ptr<std::vector<uint8_t>> data_buf;
   uint64_t usec = 0;
+  uint64_t arrival_mono_usec = 0;
+  int64_t latency_usec = -1;
+  uint32_t flags = 0;
 };
 
 struct AudioStreamInfo
@@ -50,6 +55,10 @@ struct AudioStreamInfo
   bool need_timestamp = false;
   bool pcm_mode = false;
   int32_t repeat = 0;
+  // 0 means using the default value of the backend
+  uint32_t fragment_ms = 0;
+  uint32_t buffer_ms = 0;
+  float gain = 0;
 };
 
 using stream_event_callback_func = std::function<void(StreamEvent, StreamEventData, void *)>;
@@ -62,11 +71,16 @@ enum class AudioBackend
 };
 
 AudioBackend detect_audio_backend();
+int audio_backend_prepare(uint32_t timeout_ms);
+// empty name means the default device and returns true, call audio_backend_prepare() first
+bool audio_device_exists(StreamType type, const std::string & name);
 
 uint32_t audio_stream_open(const AudioStreamInfo & stream_info,
     stream_event_callback_func event_callback);
 int audio_stream_start(uint32_t stream_handle);
 int audio_stream_mute(uint32_t stream_handle, bool mute);
+// volume range is (0, 100], only playback streams support it
+int audio_stream_set_volume(uint32_t stream_handle, uint8_t volume);
 int audio_stream_stop(uint32_t stream_handle);
 int audio_stream_close(uint32_t stream_handle);
 int audio_stream_write(uint32_t stream_handle, const void * buf, size_t length);

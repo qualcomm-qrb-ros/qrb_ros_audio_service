@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.8)
-project(qrb_ros_audio_service VERSION 2.0.3)
+project(qrb_ros_audio_service VERSION 2.0.4)
 
 if(NOT CMAKE_CXX_STANDARD)
   set(CMAKE_CXX_STANDARD 17)
@@ -12,17 +12,25 @@ endif()
 # find dependencies
 find_package(ament_cmake_auto REQUIRED)
 ament_auto_find_build_dependencies()
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SNDFILE REQUIRED sndfile)
 
 # add targets
 ament_auto_add_library(${PROJECT_NAME} SHARED
   src/audio_service.cpp
+  src/audio_node_base.cpp
+  src/audio_capture_node.cpp
+  src/audio_playback_node.cpp
 )
 
 rclcpp_components_register_nodes(${PROJECT_NAME}
   "qrb_ros::audio_service::AudioServer"
+  "qrb_ros::audio_service::AudioCaptureNode"
+  "qrb_ros::audio_service::AudioPlaybackNode"
 )
 
-target_link_libraries(${PROJECT_NAME} qrb_audio_manager)
+target_include_directories(${PROJECT_NAME} PRIVATE ${SNDFILE_INCLUDE_DIRS})
+target_link_libraries(${PROJECT_NAME} qrb_audio_manager qrb_audio_common_lib ${SNDFILE_LIBRARIES})
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
@@ -36,4 +44,6 @@ if(BUILD_TESTING)
   ament_lint_auto_find_test_dependencies()
 endif()
 
-ament_auto_package(INSTALL_TO_SHARE launch)
+install(PROGRAMS scripts/voice_frontend_client.py DESTINATION lib/${PROJECT_NAME})
+
+ament_auto_package(INSTALL_TO_SHARE launch config)

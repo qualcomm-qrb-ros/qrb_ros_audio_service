@@ -143,6 +143,35 @@ bool AlsaCommonStream::detect_alsa_available(std::string & playback_device,
   return playback_ok || capture_ok;
 }
 
+bool AlsaCommonStream::audio_device_exists(StreamType type, const std::string & name)
+{
+  snd_pcm_t * pcm = nullptr;
+  snd_pcm_stream_t direction;
+  int err = 0;
+
+  if (name.empty())
+    return true;
+
+  if (type == StreamType::Playback)
+    direction = SND_PCM_STREAM_PLAYBACK;
+  else if (type == StreamType::Capture)
+    direction = SND_PCM_STREAM_CAPTURE;
+  else {
+    LOGE("Wrong stream type");
+    return false;
+  }
+
+  err = snd_pcm_open(&pcm, name.c_str(), direction, SND_PCM_NONBLOCK);
+  if (err >= 0) {
+    snd_pcm_close(pcm);
+    return true;
+  }
+  LOGD("ALSA device '%s' is unavailable (%s)", name.c_str(), snd_strerror(err));
+
+  // the device exists but is opened by others
+  return err == -EBUSY;
+}
+
 snd_pcm_format_t AlsaCommonStream::get_alsa_format() const
 {
   switch (stream_info_.format) {
@@ -487,6 +516,17 @@ int AlsaPlaybackStream::write_data(const void * buf, size_t size)
   return static_cast<int>(size);
 }
 
+int AlsaPlaybackStream::set_stream_volume(uint8_t volume)
+{
+  if (volume == 0 || volume > 100) {
+    LOGE("volume(%d) out of range", volume);
+    return -EINVAL;
+  }
+  volume_ = volume;
+  LOGD("volume: %d", volume);
+  return 0;
+}
+
 AlsaCaptureStream::AlsaCaptureStream(const AudioStreamInfo & info, stream_event_callback_func cb)
   : AlsaCommonStream(info, cb)
 {
@@ -606,6 +646,12 @@ void AlsaCaptureStream::capture_thread()
           std::chrono::steady_clock::now() - read_start)
                            .count();
       s_event_data.usec = static_cast<uint64_t>(read_usec);
+      s_event_data.arrival_mono_usec = std::chrono::duration_cast<std::chrono::microseconds>(
+          std::chrono::steady_clock::now().time_since_epoch()).count();
+      snd_pcm_sframes_t delay = 0;
+      if (snd_pcm_delay(pcm_handle_, &delay) < 0 || delay < 0)
+        delay = 0;
+      s_event_data.latency_usec = (frames_read + delay) * 1000000 / stream_info_.rate;
 
       event_cb(StreamEvent::StreamData, s_event_data, (void *)(intptr_t)handle_);
     }
