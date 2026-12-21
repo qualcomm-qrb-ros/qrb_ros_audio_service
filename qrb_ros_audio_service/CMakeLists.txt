@@ -12,6 +12,8 @@ endif()
 # find dependencies
 find_package(ament_cmake_auto REQUIRED)
 ament_auto_find_build_dependencies()
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SNDFILE REQUIRED sndfile)
 
 # add targets
 ament_auto_add_library(${PROJECT_NAME} SHARED
@@ -27,7 +29,8 @@ rclcpp_components_register_nodes(${PROJECT_NAME}
   "qrb_ros::audio_service::AudioPlaybackNode"
 )
 
-target_link_libraries(${PROJECT_NAME} qrb_audio_manager)
+target_include_directories(${PROJECT_NAME} PRIVATE ${SNDFILE_INCLUDE_DIRS})
+target_link_libraries(${PROJECT_NAME} qrb_audio_manager ${SNDFILE_LIBRARIES})
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
@@ -41,4 +44,4 @@ if(BUILD_TESTING)
   ament_lint_auto_find_test_dependencies()
 endif()
 
-ament_auto_package(INSTALL_TO_SHARE launch)
+ament_auto_package(INSTALL_TO_SHARE launch config)

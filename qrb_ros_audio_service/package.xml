@@ -19,6 +19,7 @@
   <depend>qrb_ros_audio_service_msgs</depend>
   <depend>qrb_audio_manager</depend>
   <depend>qrb_audio_common_lib</depend>
+  <depend>libsndfile1-dev</depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>

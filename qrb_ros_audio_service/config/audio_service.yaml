@@ -1,0 +1,41 @@
+# The nodes loaded by audio_service.launch.py, the key is the full name of a node.
+# The node name selects the plugin: audio_capture, audio_playback or audio_service.
+# Each channel is a lifecycle node, the channels are distinguished by the namespace.
+# Don't set the autostart parameter of the nodes here, use the autostart argument of the launch.
+# The nodes are loaded into one container with the intra process communication.
+
+# The audio service, it doesn't open the audio device. The playback streams are published to
+# the topic of playback_node, the record streams are subscribed from the topic of capture_node.
+/audio_service:
+  ros__parameters:
+    playback_node: /prompt/audio_playback
+    capture_node: /mic/audio_capture
+    frame_ms: 20
+    node_timeout_ms: 3000
+
+# Record from the microphone, publish AudioData to /mic/audio
+/mic/audio_capture:
+  ros__parameters:
+    device: ""
+    sample_rate: 16000
+    channels: 1
+    sample_format: S16LE
+    fragment_ms: 20
+
+# Play the AudioData streamed to /tts/audio
+/tts/audio_playback:
+  ros__parameters:
+    device: ""
+    sample_rate: 16000
+    channels: 1
+    sample_format: S16LE
+    volume: 80
+
+# Play the AudioData streamed to /prompt/audio by the audio service
+/prompt/audio_playback:
+  ros__parameters:
+    device: ""
+    sample_rate: 16000
+    channels: 1
+    sample_format: S16LE
+    volume: 80
