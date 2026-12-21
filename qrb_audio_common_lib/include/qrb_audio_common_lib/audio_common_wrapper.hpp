@@ -38,6 +38,9 @@ struct StreamEventData
 {
   std::shared_ptr<std::vector<uint8_t>> data_buf;
   uint64_t usec = 0;
+  uint64_t arrival_mono_usec = 0;
+  int64_t latency_usec = -1;
+  uint32_t flags = 0;
 };
 
 struct AudioStreamInfo

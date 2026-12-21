@@ -481,6 +481,7 @@ uint32_t AudioServer::create_record_stream(const std::shared_ptr<AudioService::R
 
   auto stream = std::make_shared<ServiceStream>();
   stream->is_playback = false;
+  stream->need_timestamp = request->need_timestamp;
   stream->source = source;
   stream->format.sample_rate = request->audio_info.sample_rate;
   stream->format.channels = request->audio_info.channels;
@@ -557,6 +558,7 @@ bool AudioServer::start_stream(uint32_t stream_handle)
   } else {
     std::lock_guard<std::mutex> lock(stream->mutex);
     stream->state = StreamState::STARTED;
+    stream->have_capture_sequence = false;
     if (!stream->capture_subscription) {
       std::weak_ptr<ServiceStream> weak_stream = stream;
       rclcpp::SubscriptionOptions options;
@@ -760,6 +762,13 @@ void AudioServer::on_playback_data(std::shared_ptr<ServiceStream> stream,
   if (out->header.frame_id.empty())
     out->header.frame_id = this->get_name();
   out->stream_handle = stream->handle;
+  out->sequence = stream->sequence++;
+  if (stream->have_capture_sequence && msg->sequence != stream->capture_sequence + 1)
+    out->flags |= AudioData::FLAG_DROPPED;
+  stream->capture_sequence = msg->sequence;
+  stream->have_capture_sequence = true;
+  if (!stream->need_timestamp)
+    out->header.stamp = builtin_interfaces::msg::Time{};
   out->sample_rate = stream->format.sample_rate;
   out->channels = stream->format.channels;
   out->sample_format = stream->format.sample_format;
@@ -784,6 +793,9 @@ void AudioServer::on_capture_data(std::shared_ptr<ServiceStream> stream,
 
   auto out = std::make_unique<AudioData>(*msg);
   out->stream_handle = stream->handle;
+  out->sequence = stream->sequence++;
+  if (!stream->need_timestamp)
+    out->header.stamp = builtin_interfaces::msg::Time{};
   if (stream->mute.load())
     fill_silence(out->data, stream->format.sample_format);
 
@@ -831,6 +843,38 @@ void AudioServer::service_callback(const std::shared_ptr<rmw_request_id_t> reque
   if (it == audio_manager_cmd_name.end()) {
     RCLCPP_ERROR(this->get_logger(), "unsupported command: %s", command.c_str());
     response->success = false;
+    response->error_code = "unknown_command";
+    response->error_message = "unsupported command: " + command;
+    return;
+  }
+
+  if (command == "create" && type != "record" && type != "playback")
+  {
+    response->error_code = "invalid_config";
+    response->error_message = "type must be record or playback";
+    return;
+  }
+  if (command == "create" && (type == "record" || request->source.empty()) &&
+      (request->audio_info.sample_rate == 0 || request->audio_info.sample_rate > 384000 ||
+       request->audio_info.channels == 0 || request->audio_info.channels > 32 ||
+       get_sample_format(request->audio_info.sample_format).empty()))
+  {
+    response->error_code = "invalid_config";
+    response->error_message = "invalid audio_info format";
+    return;
+  }
+  if ((command == "create" || command == "play") &&
+      (!request->device.empty() || request->fragment_duration_ms != 0))
+  {
+    response->error_code = "invalid_config";
+    response->error_message = "configure device and fragment_ms on the lifecycle node";
+    return;
+  }
+  if ((command == "start" || command == "stop" || command == "release" || command == "mute") &&
+      !find_stream(stream_handle))
+  {
+    response->error_code = "invalid_handle";
+    response->error_message = "unknown stream handle";
     return;
   }
 
@@ -872,6 +916,11 @@ void AudioServer::service_callback(const std::shared_ptr<rmw_request_id_t> reque
   }
 
   response->success = ret;
+  if (!ret) {
+    response->error_code = (command == "create" || command == "play") ? "internal_error" :
+                                                                       "stream_state_conflict";
+    response->error_message = "operation failed; check target lifecycle state, format and server log";
+  }
 }
 
 }  // namespace audio_service

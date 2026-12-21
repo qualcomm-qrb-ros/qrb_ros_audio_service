@@ -435,3 +435,7 @@ Feel free to create an issue for bug reports, feature requests, or any discussio
 ## 📜 License
 
 Project is licensed under the [BSD-3-clause License](https://spdx.org/licenses/BSD-3-Clause.html). See [LICENSE](./LICENSE) for the full license text.
+
+## Lifecycle voice processing
+
+See [Lifecycle voice processing](docs/lifecycle_voice_processing.md) for NS/VAD/AEC, timestamps, interface compatibility, and the voice front-end example.

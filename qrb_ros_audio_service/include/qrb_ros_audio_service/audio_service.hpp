@@ -72,6 +72,10 @@ struct ServiceStream
   uint32_t handle = 0;
   bool is_playback = true;
   bool one_touch = false;
+  bool need_timestamp = false;
+  uint64_t sequence = 0;
+  uint64_t capture_sequence = 0;
+  bool have_capture_sequence = false;
   AudioFormat format;
   uint8_t volume = 0;
   int8_t repeat = 0;

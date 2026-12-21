@@ -30,7 +30,7 @@ rclcpp_components_register_nodes(${PROJECT_NAME}
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE ${SNDFILE_INCLUDE_DIRS})
-target_link_libraries(${PROJECT_NAME} qrb_audio_manager ${SNDFILE_LIBRARIES})
+target_link_libraries(${PROJECT_NAME} qrb_audio_manager qrb_audio_common_lib ${SNDFILE_LIBRARIES})
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
@@ -43,5 +43,7 @@ if(BUILD_TESTING)
   set(ament_cmake_cpplint_FOUND TRUE)
   ament_lint_auto_find_test_dependencies()
 endif()
+
+install(PROGRAMS scripts/voice_frontend_client.py DESTINATION lib/${PROJECT_NAME})
 
 ament_auto_package(INSTALL_TO_SHARE launch config)

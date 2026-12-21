@@ -646,6 +646,12 @@ void AlsaCaptureStream::capture_thread()
           std::chrono::steady_clock::now() - read_start)
                            .count();
       s_event_data.usec = static_cast<uint64_t>(read_usec);
+      s_event_data.arrival_mono_usec = std::chrono::duration_cast<std::chrono::microseconds>(
+          std::chrono::steady_clock::now().time_since_epoch()).count();
+      snd_pcm_sframes_t delay = 0;
+      if (snd_pcm_delay(pcm_handle_, &delay) < 0 || delay < 0)
+        delay = 0;
+      s_event_data.latency_usec = (frames_read + delay) * 1000000 / stream_info_.rate;
 
       event_cb(StreamEvent::StreamData, s_event_data, (void *)(intptr_t)handle_);
     }

@@ -1048,7 +1048,8 @@ int CaptureStream::start_stream()
 {
   int ret = 0;
   pa_buffer_attr buffer_attr;
-  pa_stream_flags_t flags = PA_STREAM_NOFLAGS;
+  pa_stream_flags_t flags = static_cast<pa_stream_flags_t>(
+      PA_STREAM_AUTO_TIMING_UPDATE | PA_STREAM_INTERPOLATE_TIMING);
   pa_cvolume volume;
   pa_stream * stream = get_stream_handle();
   uint32_t fragment_duration_ms = (fragment_ms > 0) ? fragment_ms : CAPTURE_FRAGMENT_DURATION_MS;
@@ -1160,7 +1161,7 @@ void CaptureStream::stream_data_callback(pa_stream * stream, size_t length, void
   CaptureStream * current_stream = static_cast<CaptureStream *>(userdata);
 
   while (pa_stream_readable_size(stream) > 0) {
-    sf_count_t bytes;
+    sf_count_t bytes = 0;
     const void * data;
     std::chrono::steady_clock::time_point read_start = std::chrono::steady_clock::now();
 
@@ -1180,8 +1181,20 @@ void CaptureStream::stream_data_callback(pa_stream * stream, size_t length, void
       StreamEventData s_event_data;
       uint32_t stream_handle = IAudioStream::get_handle(current_stream);
 
-      s_event_data.data_buf = std::make_shared<std::vector<uint8_t>>(
-          static_cast<const uint8_t *>(data), static_cast<const uint8_t *>(data) + length);
+      if (data) {
+        s_event_data.data_buf = std::make_shared<std::vector<uint8_t>>(
+            static_cast<const uint8_t *>(data), static_cast<const uint8_t *>(data) + length);
+      } else {
+        s_event_data.data_buf = std::make_shared<std::vector<uint8_t>>(
+            length, pa_stream_get_sample_spec(stream)->format == PA_SAMPLE_U8 ? 0x80 : 0);
+        s_event_data.flags = 3;  // dropped + silence (PulseAudio hole)
+      }
+      s_event_data.arrival_mono_usec = std::chrono::duration_cast<std::chrono::microseconds>(
+          read_start.time_since_epoch()).count();
+      pa_usec_t latency = 0;
+      int negative = 0;
+      if (pa_stream_get_latency(stream, &latency, &negative) == 0 && !negative)
+        s_event_data.latency_usec = static_cast<int64_t>(latency);
 
       auto read_usec = std::chrono::duration_cast<std::chrono::microseconds>(
           std::chrono::steady_clock::now() - read_start)

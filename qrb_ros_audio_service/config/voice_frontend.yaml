@@ -1,0 +1,17 @@
+# Use with audio_service.launch.py params_file:=<this file>.
+# For AEC3, explicitly build QRB_AUDIO_WEBRTC_IMPL=v1 and prepend aec to processors.
+/mic/audio_capture:
+  ros__parameters:
+    device: ""
+    sample_rate: 16000
+    channels: 1
+    sample_format: S16LE
+    fragment_ms: 20
+    capture_gain: 8.0
+    processors: [ns, vad]
+    ns_level: moderate
+    vad_likelihood: very_low
+    vad_hangover_ms: 300
+    aec_reference_device: "@DEFAULT_MONITOR@"
+    aec_reference_lead_ms: 5
+    aec_reference_resync_ms: 40

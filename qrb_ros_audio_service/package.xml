@@ -16,13 +16,15 @@
   <depend>diagnostic_updater</depend>
   <depend>diagnostic_msgs</depend>
   <depend>std_msgs</depend>
-  <depend>qrb_ros_audio_service_msgs</depend>
+  <depend version_gte="3.0.0">qrb_ros_audio_service_msgs</depend>
   <depend>qrb_audio_manager</depend>
   <depend>qrb_audio_common_lib</depend>
   <depend>libsndfile1-dev</depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
+
+  <exec_depend>rclpy</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>
