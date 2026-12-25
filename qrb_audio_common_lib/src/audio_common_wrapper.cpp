@@ -10,6 +10,7 @@
 
 #include "qrb_audio_common_lib/alsa_stream.hpp"
 #include "qrb_audio_common_lib/audio_stream.hpp"
+#include "qrb_audio_common_lib/file_stream.hpp"
 #include "qrb_audio_common_lib/pulse_stream.hpp"
 
 namespace qrb
@@ -69,9 +70,36 @@ AudioBackend detect_audio_backend()
   return g_backend;
 }
 
+int audio_backend_prepare(uint32_t timeout_ms)
+{
+  if (g_backend == AudioBackend::ALSA) {
+    return 0;
+  } else if (g_backend == AudioBackend::PULSEAUDIO) {
+    return PulseCommonStream::prepare_pulse_env(timeout_ms);
+  } else {
+    LOGE("audio_backend_prepare: No supported backend is available");
+    return -ENODEV;
+  }
+}
+
+bool audio_device_exists(StreamType type, const std::string & name)
+{
+  if (g_backend == AudioBackend::ALSA) {
+    return AlsaCommonStream::audio_device_exists(type, name);
+  } else if (g_backend == AudioBackend::PULSEAUDIO) {
+    return PulseCommonStream::audio_device_exists(type, name);
+  } else {
+    LOGE("audio_device_exists: No supported backend is available");
+    return false;
+  }
+}
+
 uint32_t audio_stream_open(const AudioStreamInfo & stream_info,
     stream_event_callback_func event_callback)
 {
+  if (stream_info.file_mode)
+    return FileStream::audio_stream_open(stream_info, event_callback);
+
   if (g_backend == AudioBackend::ALSA) {
     AudioStreamInfo info = stream_info;
     if (info.device.empty()) {
@@ -117,6 +145,20 @@ int audio_stream_mute(uint32_t stream_handle, bool mute)
   return stream->mute_stream(mute);
 }
 
+int audio_stream_set_volume(uint32_t stream_handle, uint8_t volume)
+{
+  if (stream_handle == 0) {
+    LOGE("audio_stream_set_volume: Invalid stream_handle");
+    return -EIO;
+  }
+  IAudioStream * stream = IAudioStream::get_stream(stream_handle);
+  if (!stream) {
+    LOGE("audio_stream_set_volume: Invalid stream");
+    return -EIO;
+  }
+  return stream->set_stream_volume(volume);
+}
+
 int audio_stream_stop(uint32_t stream_handle)
 {
   if (stream_handle == 0) {
@@ -159,6 +201,34 @@ int audio_stream_write(uint32_t stream_handle, const void * buf, size_t length)
     return -EIO;
   }
   return stream->write_data(buf, length);
+}
+
+int audio_stream_drain(uint32_t stream_handle)
+{
+  if (stream_handle == 0) {
+    LOGE("audio_stream_drain: Invalid stream_handle");
+    return -EIO;
+  }
+  IAudioStream * stream = IAudioStream::get_stream(stream_handle);
+  if (!stream) {
+    LOGE("audio_stream_drain: Invalid stream");
+    return -EIO;
+  }
+  return stream->drain_stream();
+}
+
+int audio_stream_get_info(uint32_t stream_handle, AudioStreamInfo & stream_info)
+{
+  if (stream_handle == 0) {
+    LOGE("audio_stream_get_info: Invalid stream_handle");
+    return -EIO;
+  }
+  IAudioStream * stream = IAudioStream::get_stream(stream_handle);
+  if (!stream) {
+    LOGE("audio_stream_get_info: Invalid stream");
+    return -EIO;
+  }
+  return stream->get_stream_info(stream_info);
 }
 
 }  // namespace audio_common_lib

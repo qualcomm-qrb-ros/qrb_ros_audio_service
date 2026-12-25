@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.8)
-project(qrb_audio_common_lib VERSION 2.0.3)
+project(qrb_audio_common_lib VERSION 3.0.0)
 
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic -std=c++17)
@@ -15,6 +15,8 @@ add_library(${PROJECT_NAME} SHARED
   src/alsa_stream.cpp
   src/pulse_stream.cpp
   src/audio_common_wrapper.cpp
+  src/audio_file.cpp
+  src/file_stream.cpp
 )
 
 target_include_directories(${PROJECT_NAME}

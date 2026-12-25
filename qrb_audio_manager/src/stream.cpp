@@ -26,7 +26,8 @@ std::map<StreamCommand, std::string> audio_stream_cmd_name {
   { StreamCommand::STOP, "stop" },
   { StreamCommand::CLOSE, "close" },
   { StreamCommand::MUTE, "mute" },
-  { StreamCommand::EOS, "eos" }
+  { StreamCommand::EOS, "eos" },
+  { StreamCommand::VOLUME, "volume" }
 };
 // clang-format on
 
@@ -45,8 +46,22 @@ Stream::Stream(uint32_t stream_handle,
   stream_configs_.coding_format = coding_format;
 }
 
+StreamState Stream::get_state()
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  return stream_configs_.state;
+}
+
+void Stream::set_file_mode(uint32_t fragment_ms)
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  stream_configs_.file_mode = true;
+  stream_configs_.fragment_ms = fragment_ms;
+}
+
 bool Stream::open()
 {
+  std::lock_guard<std::mutex> lock(mutex_);
   auto ret = false;
   auto domain_cb = get_domain_cb(DOMAIN_ID_AUDIO_COMMON);
   auto domain_handle = get_domain_handle(DOMAIN_ID_AUDIO_COMMON);
@@ -73,6 +88,7 @@ bool Stream::open()
 
 bool Stream::start()
 {
+  std::lock_guard<std::mutex> lock(mutex_);
   auto ret = false;
   auto domain_cb = get_domain_cb(DOMAIN_ID_AUDIO_COMMON);
 
@@ -100,6 +116,7 @@ bool Stream::start()
 
 bool Stream::stop()
 {
+  std::lock_guard<std::mutex> lock(mutex_);
   auto ret = false;
   auto domain_cb = get_domain_cb(DOMAIN_ID_AUDIO_COMMON);
 
@@ -127,6 +144,7 @@ bool Stream::stop()
 
 bool Stream::close()
 {
+  std::lock_guard<std::mutex> lock(mutex_);
   auto ret = false;
   auto domain_cb = get_domain_cb(DOMAIN_ID_AUDIO_COMMON);
 
@@ -135,7 +153,8 @@ bool Stream::close()
     return ret;
   }
 
-  if (stream_configs_.state == StreamState::STOPPED) {
+  if ((stream_configs_.state == StreamState::OPENED) ||
+      (stream_configs_.state == StreamState::STOPPED)) {
     auto domain_handle = get_domain_handle(DOMAIN_ID_AUDIO_COMMON);
     AM_LOGD(LOG_TAG, "close " << audio_stream_type_name[stream_configs_.type] +
                                      " stream, audio common handle is 0x"
@@ -148,6 +167,37 @@ bool Stream::close()
 
   if (ret)
     stream_configs_.state = StreamState::CLOSED;
+
+  return ret;
+}
+
+bool Stream::force_close()
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto ret = false;
+  auto domain_cb = get_domain_cb(DOMAIN_ID_AUDIO_COMMON);
+
+  if (!domain_cb) {
+    AM_LOGE(LOG_TAG, "domain cb is nullptr");
+    return ret;
+  }
+
+  if ((stream_configs_.state == StreamState::INIT) ||
+      (stream_configs_.state == StreamState::CLOSED))
+    return true;
+
+  auto domain_handle = get_domain_handle(DOMAIN_ID_AUDIO_COMMON);
+  AM_LOGI(LOG_TAG, "force close " << audio_stream_type_name[stream_configs_.type]
+                                  << " stream, state " << static_cast<int>(stream_configs_.state)
+                                  << ", audio common handle is 0x"
+                                  << (std::ostringstream() << std::hex << domain_handle).str());
+
+  if (stream_configs_.state == StreamState::STARTED)
+    domain_cb(static_cast<const void *>(&stream_configs_), StreamCommand::STOP, domain_handle);
+
+  // the audio common stream is always released by the close command, even if it returns error
+  ret = domain_cb(static_cast<const void *>(&stream_configs_), StreamCommand::CLOSE, domain_handle);
+  stream_configs_.state = StreamState::CLOSED;
 
   return ret;
 }

@@ -79,10 +79,191 @@
       <td>Default Value</td>
     </tr>
     <tr>
-      <td>enable_latency_log</td>
+      <td>playback_nodes</td>
+      <td>string array</td>
+      <td>names of the lifecycle playback nodes, a playback stream is routed to an idle node and publishes the playback data to the audio topic in the namespace of the node. audio_service.launch.py sets it to the playback nodes whose auto_route is true in the order of the yaml, don't set it in the yaml</td>
+      <td>empty</td>
+    </tr>
+    <tr>
+      <td>capture_node</td>
+      <td>string</td>
+      <td>name of the lifecycle capture node dedicated to the record streams, the service subscribes the audio topic in the namespace of this node to record, and reconfigures its format to the record request</td>
+      <td>/rec/audio_capture</td>
+    </tr>
+    <tr>
+      <td>frame_ms</td>
+      <td>int</td>
+      <td>duration of an AudioData published when a file is played [ms], 1~1000, the file is read by the audio manager in real time</td>
+      <td>20</td>
+    </tr>
+    <tr>
+      <td>node_timeout_ms</td>
+      <td>int</td>
+      <td>max time to wait for the state, transition or parameter request of the lifecycle nodes [ms], 1~60000</td>
+      <td>3000</td>
+    </tr>
+  </table>
+
+The audio service doesn't open the audio device, the playback and record streams go through the lifecycle audio nodes, the nodes are loaded and activated by audio_service.launch.py.
+- A playback request is routed to the first idle and active node of playback_nodes, a node is idle when no playback stream is bound to it except the finished one touch streams. The request is rejected when all the nodes are busy or inactive, or playback_nodes is empty. The playback stream plays a WAV file or the topic data in its own format.
+- The capture node of the service is dedicated to the record streams. When no record stream exists, the service reconfigures it (deactivate, cleanup, set sample_rate/channels/sample_format, configure, activate) if it isn't active in the format of the record request (audio_info). While a record stream exists, a record request in another format is rejected. The other capture nodes, e.g. /mic/audio_capture, aren't changed by the service.
+- The number of the playback streams which exist at a time is up to the number of playback_nodes, add a playback node with auto_route true to the yaml to play more streams. A playback stream plays a file (`source`) or republishes the AudioData of `topic_name`.
+- The volume of the request is set to the volume parameter of the bound playback node when the stream is started, the volume parameter isn't changed if the volume is 0 (not set), mute applies to the stream only.
+- The subscription of `topic_name` uses the RELIABLE QoS (depth 10), the publisher of the AudioData must be RELIABLE, the data of a BEST_EFFORT publisher isn't received.
+- The record stream writes the captured data to the WAV file `source`, the file is created (an existing file is overwritten) when the stream is created, it's removed if the stream is released without being started, and it's published to `topic_name` when `pub_pcm` is set.
+
+> 📌 Lifecycle audio nodes
+
+Each audio channel is a lifecycle node: `qrb_ros::audio_service::AudioCaptureNode` (node name `audio_capture`) records from a source, `qrb_ros::audio_service::AudioPlaybackNode` (node name `audio_playback`) plays to a sink. The channels are distinguished by the namespace, e.g. `/mic/audio_capture`, `/tts/audio_playback`. The capture node opens its stream in the active state. The playback node opens its stream with the format of the first AudioData in the active state, Pulse converts it to the sink. When the format of AudioData is changed, the new frames wait (up to 2 s) until the data of the old format is played, then the stream is reopened; the stream is drained when no AudioData is received for 2 frames, so the data shorter than buffer_ms is played, and it's closed after idle_timeout_ms without data. The streams are released in the inactive state, the data which isn't played is dropped. The read only parameters can be changed only in the unconfigured state.
+
+audio_service.launch.py loads the audio service and the lifecycle nodes into one container with `use_intra_process_comms` to avoid the serialization of the PCM data.
+
+<table>
+  <tr>
+    <th>Interface</th>
+    <th>Name</th>
+    <th>Type</th>
+    <td>Description</td>
+  </tr>
+  <tr>
+    <td>Publisher</td>
+    <td>/&lt;ns&gt;/audio</td>
+    <td>qrb_ros_audio_service_msgs::msg::AudioData</td>
+    <td>Published by audio_capture in the active state and by the audio service to the playback node when it plays, the header and the format fields are set.</td>
+  </tr>
+  <tr>
+    <td>Subscriber</td>
+    <td>/&lt;ns&gt;/audio</td>
+    <td>qrb_ros_audio_service_msgs::msg::AudioData</td>
+    <td>Subscribed by audio_playback in the active state, the frames with an invalid format or a partial audio frame are dropped.</td>
+  </tr>
+  <tr>
+    <td>Publisher</td>
+    <td>/diagnostics</td>
+    <td>diagnostic_msgs::msg::DiagnosticArray</td>
+    <td>Status of the stream in the active state.</td>
+  </tr>
+  <tr>
+    <td>Service</td>
+    <td>/&lt;ns&gt;/&lt;name&gt;/change_state, get_state ...</td>
+    <td>lifecycle_msgs::srv::ChangeState, GetState ...</td>
+    <td>Lifecycle services of audio_capture and audio_playback.</td>
+  </tr>
+</table>
+
+#### ROS parameters of the lifecycle audio nodes
+  <table>
+    <tr>
+      <th>Name</th>
+      <th>Node</th>
+      <th>Type</th>
+      <th>Read only</th>
+      <th>Description</th>
+      <td>Default Value</td>
+    </tr>
+    <tr>
+      <td>autostart</td>
+      <td>audio_capture, audio_playback</td>
       <td>bool</td>
+      <td>yes</td>
+      <td>configure and activate the node after it is loaded, audio_service.launch.py sets it by the launch argument autostart</td>
+      <td>false</td>
+    </tr>
+    <tr>
+      <td>device</td>
+      <td>audio_capture, audio_playback</td>
+      <td>string</td>
+      <td>yes</td>
+      <td>pulse source or sink name, empty means the default device</td>
+      <td>""</td>
+    </tr>
+    <tr>
+      <td>sample_rate</td>
+      <td>audio_capture</td>
+      <td>int</td>
+      <td>yes</td>
+      <td>sampling rate [Hz], 1~384000</td>
+      <td>16000</td>
+    </tr>
+    <tr>
+      <td>channels</td>
+      <td>audio_capture</td>
+      <td>int</td>
+      <td>yes</td>
+      <td>number of channels, 1~32</td>
+      <td>1</td>
+    </tr>
+    <tr>
+      <td>sample_format</td>
+      <td>audio_capture</td>
+      <td>string</td>
+      <td>yes</td>
+      <td>sample format, U8/S16LE/S24_3LE/S32LE, S24_3LE is 24 bit in 3 bytes</td>
+      <td>S16LE</td>
+    </tr>
+    <tr>
+      <td>mute</td>
+      <td>audio_capture, audio_playback</td>
+      <td>bool</td>
+      <td>no</td>
+      <td>mute the stream, the capture node publishes silent frames</td>
+      <td>false</td>
+    </tr>
+    <tr>
+      <td>enable_latency_log</td>
+      <td>audio_capture, audio_playback</td>
+      <td>bool</td>
+      <td>no</td>
       <td>enable latency log print</td>
       <td>false</td>
+    </tr>
+    <tr>
+      <td>fragment_ms</td>
+      <td>audio_capture</td>
+      <td>int</td>
+      <td>yes</td>
+      <td>duration of an AudioData [ms], 1~1000</td>
+      <td>20</td>
+    </tr>
+    <tr>
+      <td>capture_gain</td>
+      <td>audio_capture</td>
+      <td>double</td>
+      <td>yes</td>
+      <td>gain of the captured data, &gt;= 0</td>
+      <td>8.0</td>
+    </tr>
+    <tr>
+      <td>buffer_ms</td>
+      <td>audio_playback</td>
+      <td>int</td>
+      <td>yes</td>
+      <td>buffer duration of the playback stream [ms], 1~2000</td>
+      <td>300</td>
+    </tr>
+    <tr>
+      <td>idle_timeout_ms</td>
+      <td>audio_playback</td>
+      <td>int</td>
+      <td>yes</td>
+      <td>close the playback stream after the data is played and no AudioData is received for this time [ms], 1~60000</td>
+      <td>1000</td>
+    </tr>
+    <tr>
+      <td>auto_route</td>
+      <td>audio_playback</td>
+      <td>bool</td>
+      <td>yes</td>
+      <td>the audio service routes its playback streams to this node, read by audio_service.launch.py</td>
+      <td>false</td>
+    </tr>
+    <tr>
+      <td>volume</td>
+      <td>audio_playback</td>
+      <td>int</td>
+      <td>no</td>
+      <td>playback volume, 1~100, applied to the current streams</td>
+      <td>80</td>
     </tr>
   </table>
 
@@ -181,10 +362,12 @@ sudo apt ros-jazzy-qrb-ros-audio-service
 
 ## 🚀 Usage
 
-1. Use this launch file to run this package.
+1. Use this launch file to run this package, the audio service and the lifecycle audio nodes are loaded from `config/audio_service.yaml`. Add a section to the yaml file to load one more lifecycle node.
     ```bash
     source /opt/ros/jazzy/setup.sh
     ros2 launch qrb_ros_audio_service audio_service.launch.py
+    # load the nodes from another yaml file
+    ros2 launch qrb_ros_audio_service audio_service.launch.py params_file:=/tmp/audio_service.yaml
     ```
 2. Run test cases on a third ssh terminal.
  - push music file to device path like /tmp/xxx.wav.

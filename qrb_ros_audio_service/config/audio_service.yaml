@@ -1,0 +1,62 @@
+# The nodes loaded by audio_service.launch.py, the key is the full name of a node.
+# The node name selects the plugin: audio_capture, audio_playback or audio_service.
+# Each channel is a lifecycle node, the channels are distinguished by the namespace.
+# Don't set the autostart parameter of the nodes here, use the autostart argument of the launch.
+# The nodes are loaded into one container with the intra process communication.
+
+# The audio service, it doesn't open the audio device. A playback stream is routed to an idle
+# playback node whose auto_route is true and published to its topic, it's rejected when all of
+# them are busy. The launch passes these nodes as playback_nodes, don't set it here.
+# The record streams are subscribed from the topic of capture_node.
+/audio_service:
+  ros__parameters:
+    capture_node: /rec/audio_capture
+    frame_ms: 20
+    node_timeout_ms: 3000
+
+# Record from the microphone, publish AudioData to /mic/audio in the format set here.
+# It isn't used by the audio service, e.g. for the speech recognition.
+/mic/audio_capture:
+  ros__parameters:
+    device: ""
+    sample_rate: 16000
+    channels: 1
+    sample_format: S16LE
+    fragment_ms: 20
+
+# Record from the microphone for the record streams of the audio service, publish AudioData to
+# /rec/audio. The service reconfigures the format to the record request when no record stream
+# uses it, the record requests in another format are rejected while a record stream exists.
+/rec/audio_capture:
+  ros__parameters:
+    device: ""
+    sample_rate: 16000
+    channels: 1
+    sample_format: S16LE
+    fragment_ms: 20
+
+# Play the AudioData streamed to /tts/audio. The playback nodes play the AudioData in its own
+# format, the stream is opened by the first frame and closed after idle_timeout_ms without data.
+# It isn't used by the audio service.
+/tts/audio_playback:
+  ros__parameters:
+    device: ""
+    volume: 80
+    idle_timeout_ms: 1000
+    auto_route: false
+
+# Play the AudioData streamed to /playback0/audio and /playback1/audio by the audio service,
+# add a node with auto_route true to play more streams at the same time
+/playback0/audio_playback:
+  ros__parameters:
+    device: ""
+    volume: 80
+    idle_timeout_ms: 1000
+    auto_route: true
+
+/playback1/audio_playback:
+  ros__parameters:
+    device: ""
+    volume: 80
+    idle_timeout_ms: 1000
+    auto_route: true

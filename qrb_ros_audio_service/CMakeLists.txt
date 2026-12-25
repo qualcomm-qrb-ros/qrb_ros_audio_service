@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.8)
-project(qrb_ros_audio_service VERSION 2.0.3)
+project(qrb_ros_audio_service VERSION 3.0.0)
 
 if(NOT CMAKE_CXX_STANDARD)
   set(CMAKE_CXX_STANDARD 17)
@@ -16,10 +16,15 @@ ament_auto_find_build_dependencies()
 # add targets
 ament_auto_add_library(${PROJECT_NAME} SHARED
   src/audio_service.cpp
+  src/audio_node_base.cpp
+  src/audio_capture_node.cpp
+  src/audio_playback_node.cpp
 )
 
 rclcpp_components_register_nodes(${PROJECT_NAME}
   "qrb_ros::audio_service::AudioServer"
+  "qrb_ros::audio_service::AudioCaptureNode"
+  "qrb_ros::audio_service::AudioPlaybackNode"
 )
 
 target_link_libraries(${PROJECT_NAME} qrb_audio_manager)
@@ -36,4 +41,4 @@ if(BUILD_TESTING)
   ament_lint_auto_find_test_dependencies()
 endif()
 
-ament_auto_package(INSTALL_TO_SHARE launch)
+ament_auto_package(INSTALL_TO_SHARE launch config)
